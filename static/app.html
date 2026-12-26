@@ -21,18 +21,36 @@ function contact(A,B,held){const N=U(),still=b=>b.fix||held.has(b);const g=B.g,n
   const o=U().set(at(x-1,y,z)-at(x+1,y,z),at(x,y-1,z)-at(x,y+1,z),at(x,y,z-1)-at(x,y,z+1));if(!o.lengthSq())continue;
   const pw=world(A,p);o.normalize().applyQuaternion(B.q);N.add(o);push(A,pw,o.multiplyScalar(Math.min(v/10,.6)),B,pw,.6);if(++found>7)break}
  if(!found||!N.lengthSq())return;N.normalize();   // rub: take out the sideways part of how the two move past each other
- const slip=moved(A,held).sub(moved(B,held));slip.addScaledVector(N,-slip.dot(N));const cut=drag(slip),a=still(A),b=still(B);
+ const slip=moved(A,held).sub(moved(B,held)),vn=slip.dot(N),a=still(A),b=still(B);slip.addScaledVector(N,-vn);
+ if((A.fly||B.fly)&&vn<-1){const hit=N.clone().multiplyScalar(vn*1.2);if(!a)A.px.addScaledVector(hit,b?1:.5);if(!b)B.px.addScaledVector(hit,a?-1:-.5)}   // a thrown part hits: stop it going through, pass the knock on
+ const cut=drag(slip);
  if(!a)A.px.addScaledVector(cut,b?1:.5);if(!b)B.px.addScaledVector(cut,a?-1:-.5)}
 function joint(k,A,B){
  if(k.hinge){for(const[la,lb]of k.anchors){const pa=world(A,la),pb=world(B,lb);push(A,pa,pb.clone().sub(pa),B,pb,1)}}
  else{const pa=world(A,k.la),pb=world(B,k.lb),e=pb.clone().sub(pa).applyQuaternion(A.q.clone().invert());
   const x=U().set(...AX.map((c,i)=>e[c]-Math.max(k.slide[i][0],Math.min(k.slide[i][1],e[c])))).applyQuaternion(A.q);push(A,pa,x,B,pb,1)}
- const r=A.q.clone().invert().multiply(B.q);if(r.w<0){r.x*=-1;r.y*=-1;r.z*=-1;r.w*=-1}
- let o;if(k.hinge){if(k.lim[1]-k.lim[0]>6)return;let t=2*Math.atan2(r.x*k.ax.x+r.y*k.ax.y+r.z*k.ax.z,r.w);t=Math.atan2(Math.sin(t),Math.cos(t));
+ const o=excess(k,A,B);if(o){o.multiplyScalar(.5);turn(B,o.clone().negate());turn(A,o)}}
+// How far a joint is past its limit, as a world-space turn of B relative to A, or null.
+// A ball is split into twist about its own axis (the third frame axis) and swing away from it. Swing is limited to an ellipse, not a
+// box: the limits were measured one direction at a time, and a box lets a diagonal go half as far again, into the body.
+function excess(k,A,B){const r=A.q.clone().invert().multiply(B.q);if(r.w<0){r.x*=-1;r.y*=-1;r.z*=-1;r.w*=-1}
+ let o;if(k.hinge){if(k.lim[1]-k.lim[0]>6)return null;let t=2*Math.atan2(r.x*k.ax.x+r.y*k.ax.y+r.z*k.ax.z,r.w);t=Math.atan2(Math.sin(t),Math.cos(t));
   o=k.ax.clone().multiplyScalar(t-Math.max(k.lim[0],Math.min(k.lim[1],t)))}
- else{const s=Math.hypot(r.x,r.y,r.z),v=U().set(r.x,r.y,r.z).multiplyScalar(s>1e-6?2*Math.atan2(s,r.w)/s:2);o=U();
-  k.F.forEach((f,i)=>{const a=v.dot(f);o.addScaledVector(f,a-Math.max(k.rot[i][0],Math.min(k.rot[i][1],a)))})}
- if(o.lengthSq()>1e-8){o.applyQuaternion(A.q).multiplyScalar(.5);turn(B,o.clone().negate());turn(A,o)}}
+ else{const[X,Y,Z]=k.F,d=r.x*Z.x+r.y*Z.y+r.z*Z.z,tw=Math.atan2(Math.sin(2*Math.atan2(d,r.w)),Math.cos(2*Math.atan2(d,r.w)));
+  const spin=Q().setFromAxisAngle(Z,tw),sq=r.clone().multiply(spin.clone().invert());if(sq.w<0){sq.x*=-1;sq.y*=-1;sq.z*=-1;sq.w*=-1}
+  const n=Math.hypot(sq.x,sq.y,sq.z),v=U().set(sq.x,sq.y,sq.z).multiplyScalar(n>1e-9?2*Math.atan2(n,sq.w)/n:0),sx=v.dot(X),sy=v.dot(Y),
+   lx=Math.max(1e-3,sx<0?-k.rot[0][0]:k.rot[0][1]),ly=Math.max(1e-3,sy<0?-k.rot[1][0]:k.rot[1][1]),e=Math.hypot(sx/lx,sy/ly),
+   t=Math.max(k.rot[2][0],Math.min(k.rot[2][1],tw));
+  if(e<=1.0001&&Math.abs(t-tw)<1e-4)return null;
+  const w=X.clone().multiplyScalar(sx/Math.max(1,e)).addScaledVector(Y,sy/Math.max(1,e)),a=w.length();
+  const ok=(a>1e-9?Q().setFromAxisAngle(w.divideScalar(a),a):Q()).multiply(Q().setFromAxisAngle(Z,t));
+  const g=r.multiply(ok.invert());if(g.w<0){g.x*=-1;g.y*=-1;g.z*=-1;g.w*=-1}
+  const m=Math.hypot(g.x,g.y,g.z);o=U().set(g.x,g.y,g.z).multiplyScalar(m>1e-9?2*Math.atan2(m,g.w)/m:0)}
+ return o.lengthSq()>1e-8?o.applyQuaternion(A.q):null}
+// The hard stop: whatever the drag did, finish each substep inside the limit. The part turns about the joint, so it stays seated.
+function stop(k,A,B){const o=excess(k,A,B);if(!o||A.fix&&B.fix)return;
+ const at=k.hinge?world(A,k.anchors[0][0]).add(world(A,k.anchors[1][0])).multiplyScalar(.5):world(A,k.la),a=o.length(),P=B.fix?A:B;
+ const q=Q().setFromAxisAngle(o.divideScalar(a),B.fix?a:-a);P.q.premultiply(q).normalize();for(const v of[P.x,P.px])v.sub(at).applyQuaternion(q).add(at)}
 // Nested rings. A wall is radius (in 0.01 mm) by height and angle about the shared axis.
 const TAU=Math.PI*2;
 function wall(g,t,th,z){const u=((th/TAU)*360+360)%360,v=z/g.h*(g.nz-1),i=Math.floor(u)%360,j=Math.min(g.nz-2,Math.max(0,Math.floor(v))),a=u-Math.floor(u),b=v-j,i2=(i+1)%360;
@@ -102,15 +120,21 @@ function makeSim(C,parts,N){
  return{bodies,joints,pairs,nests,floor,rods:makeRods(parts,bodies)}}
 function ground(b,floor,held){const q=b.q,zx=2*(q.x*q.z-q.w*q.y),zy=2*(q.y*q.z+q.w*q.x),zz=1-2*(q.x*q.x+q.y*q.y);let low=null,lz=floor-b.x.z;
  for(const p of b.pts){const z=zx*p.x+zy*p.y+zz*p.z;if(z<lz){lz=z;low=p}}
- if(!low)return;const w=world(b,low);push(b,w,U().set(0,0,floor-w.z),null,null,.6);if(b.fix||held.has(b))return;   // px of a held part records how it was moved: leave it
+ if(!low)return;const w=world(b,low),fall=b.x.z-b.px.z;push(b,w,U().set(0,0,floor-w.z),null,null,.6);
+ if(b.fly&&!b.fix&&!held.has(b)){const left=floor-world(b,low).z;if(left>0){b.x.z+=left;b.px.z+=left}   // too fast to leave to the soft push
+  if(fall<-1.5)b.px.z=b.x.z+fall*.35;else if(fall<0)b.px.z=b.x.z;
+  const f=.03*grit.surface;b.px.x+=(b.x.x-b.px.x)*f;b.px.y+=(b.x.y-b.px.y)*f;b.w.multiplyScalar(1-.05*grit.surface);b.down=true;return}
+ if(b.fix||held.has(b))return;   // px of a held part records how it was moved: leave it
  const c=drag(U().set(b.x.x-b.px.x,b.x.y-b.px.y,0));b.px.x+=c.x*.6;b.px.y+=c.y*.6}
 // Joint friction: a joint resists leaving the angle it was left at. Each pass it can only undo a little, so gravity is held
 // and a drag, which turns it much faster, overrides it and leaves it at the new angle.
 const bend=k=>sim.bodies[k.a].q.clone().invert().multiply(sim.bodies[k.b].q);
 function slipped(A,B,k){const d=A.q.clone().invert().multiply(B.q).multiply(k.rest.clone().invert());if(d.w<0){d.x*=-1;d.y*=-1;d.z*=-1;d.w*=-1}
  const s=Math.hypot(d.x,d.y,d.z),a=2*Math.atan2(s,d.w);return{a,v:U().set(d.x,d.y,d.z).multiplyScalar(s>1e-9?a/s:0)}}
+// The most a joint turns back per pass (radians). A few times what gravity can do in that time, and far less than a drag.
+const hold=(A,B)=>(A.real||B.real?.024:.0032)*grit.joint;
 function stiffen(k,A,B){const{a,v}=slipped(A,B,k);if(a<1e-6||A.fix&&B.fix)return;
- v.multiplyScalar(Math.min(1,.006*grit.joint/a)*(A.fix||B.fix?1:.5)).applyQuaternion(A.q);turn(B,v.clone().negate());turn(A,v)}
+ v.multiplyScalar(Math.min(1,hold(A,B)/a)*(A.fix||B.fix?1:.5)).applyQuaternion(A.q);turn(B,v.clone().negate());turn(A,v)}
 // A bearing: what it carries turns about the axle and keeps turning (b.spin is its joint).
 function axle(S,k){const A=S.bodies[k.a],o=world(A,k.anchors[0][0]).add(world(A,k.anchors[1][0])).multiplyScalar(.5);return{o,u:k.ax.clone().applyQuaternion(A.q)}}
 function twist(S,k){const r=S.bodies[k.a].q.clone().invert().multiply(S.bodies[k.b].q);return 2*Math.atan2(r.x*k.ax.x+r.y*k.ax.y+r.z*k.ax.z,r.w)}
@@ -138,26 +162,36 @@ function friction(S){for(const b of S.bodies){if(!b.hn)continue;const hand=b.hv.
 // The part whose surface comes closest to a model-space point, within `reach` mm, or -1.
 function closest(w,reach){let best=-1,bd=reach*reach;sim.bodies.forEach((b,i)=>{if(b.x.distanceTo(w)>b.rad+reach)return;
  const l=w.clone().sub(b.x).applyQuaternion(b.q.clone().invert());for(const p of b.pts){const q=l.distanceToSquared(p);if(q<bd){bd=q;best=i}}});return best}
-function step(S,grabs){const held=new Map();for(const g of grabs)held.set(g.b,(held.get(g.b)||0)+1);
+// Lifting makes joints go floppy. A joint that has risen since you took hold hangs under its own weight, and so does one that is
+// falling or thrown. One that has not risen, such as the rest of a model while you pose one limb, keeps its pose, and letting go
+// keeps whatever pose things are in once they stop moving.
+const pivot_z=(S,k)=>world(S.bodies[k.a],k.hinge?k.anchors[0][0]:k.la).z;
+function lifting(S,grabs){const busy=new Set();for(const g of grabs)if(!g.pin)for(const p of linked(g.b))busy.add(p);
+ for(const k of S.joints){const A=S.bodies[k.a],B=S.bodies[k.b],z=pivot_z(S,k),held=busy.has(A)||busy.has(B);if(!held)k.z0=z;
+  k.slack=!!(A.fly||B.fly)||(held?z-k.z0>Math.max(2,size*.03):k.zp-z>1);k.zp=z}}
+function step(S,grabs){lifting(S,grabs);const held=new Map();for(const g of grabs)held.set(g.b,(held.get(g.b)||0)+1);
  const spins=S.joints.filter(k=>k.spin);for(const b of S.bodies)b.spin=null;for(const k of spins)S.bodies[k.b].spin=k;
  const rides=b=>b.spin&&!b.fix&&!held.has(S.bodies[b.spin.a]);      // dragged on its own: it turns, the pot stays put
  for(const k of spins){if(!held.has(S.bodies[k.b])&&!S.bodies[k.b].fix)spinBy(S,k,k.w);k.was=twist(S,k)-(held.has(S.bodies[k.b])?0:k.w)}
  const anchored=b=>S.joints.some(k=>{const A=S.bodies[k.a],B=S.bodies[k.b],o=A===b?B:B===b?A:null;return o&&(o.fix||held.has(o))});
  for(const b of held.keys())(b.sx||(b.sx=U())).copy(b.x);
  for(let s=0;s<2;s++){
- for(const b of S.bodies){if(b.fix){b.px.copy(b.x);continue}if(held.has(b)){b.px.copy(b.x);continue}const v=b.x.clone().sub(b.px).multiplyScalar(b.fly||b.real?.995:.97).clampLength(0,b.fly?5:b.real?10:.8);if(b.fly&&v.length()<.4)b.fly=false;b.px.copy(b.x);b.x.add(v);b.x.z-=b.real?.68:.05}
+ for(const b of S.bodies){if(b.fix){b.px.copy(b.x);continue}if(held.has(b)){b.px.copy(b.x);continue}const v=b.x.clone().sub(b.px).multiplyScalar(b.fly?.998:b.real?.995:.97).clampLength(0,b.fly||b.real?10:.8);b.px.copy(b.x);b.x.add(v);b.x.z-=b.fly||b.real?.68:.05;
+  if(b.fly){b.w||(b.w=U());turn(b,b.w);b.w.multiplyScalar(.996);
+   if(S.wall)for(const k of['x','y']){const d=b.x[k]-S.wall.c[k];if(Math.abs(d)>S.wall.r&&d*v[k]>0){b.x[k]=S.wall.c[k]+Math.sign(d)*S.wall.r;b.px[k]=b.x[k]+v[k]*.5}}   // stays on the grid
+   b.fly-=b.down?1:.25;if(b.down&&Math.hypot(v.x,v.y)<.3&&b.w.length()<.02)b.fly-=8;if(b.fly<0)b.fly=0;b.down=false}}
  const near=S.pairs.filter(([i,j])=>S.bodies[i].x.distanceTo(S.bodies[j].x)<S.bodies[i].rad+S.bodies[j].rad);
  for(let it=0;it<10;it++){
   for(const g of grabs){const b=g.b;if(sw&&sw.cap&&sw.cap.b===b)continue;if(rides(b)){dragSpin(S,b.spin,g);continue}const p=world(b,g.p),I=b.iI,steady=held.get(b)<2&&!anchored(b);if(steady)b.iI=0;push(b,p,g.t.clone().sub(p).clampLength(0,g.max||.6),null,null,.5);b.iI=I;
    if(b.fix)continue;if(g.q)b.q.slerp(g.q,.12);else if(steady&&g.q0)b.q.slerp(g.q0,.05);else g.q0=b.q.clone()}
   if(S.fingers&&it%3===0)touch(S,held);
-  for(let k=0;k<S.joints.length;k++){const j=S.joints[it%2?S.joints.length-1-k:k];joint(j,S.bodies[j.a],S.bodies[j.b]);if(grit.joint&&!j.spin)stiffen(j,S.bodies[j.a],S.bodies[j.b])}
-  if(it===9&&s===1)for(const[i,j]of near){contact(S.bodies[i],S.bodies[j],held);contact(S.bodies[j],S.bodies[i],held)}
+  for(let k=0;k<S.joints.length;k++){const j=S.joints[it%2?S.joints.length-1-k:k];joint(j,S.bodies[j.a],S.bodies[j.b]);if(grit.joint&&!j.spin&&!j.slack&&!held.has(S.bodies[j.a])&&!held.has(S.bodies[j.b]))stiffen(j,S.bodies[j.a],S.bodies[j.b])}
+  for(const[i,j]of near)if(it===9&&s===1||it%3===0&&(held.has(S.bodies[i])||held.has(S.bodies[j])||S.bodies[i].fly||S.bodies[j].fly)){contact(S.bodies[i],S.bodies[j],held);contact(S.bodies[j],S.bodies[i],held)}
   if(it%3===0||it===9)for(let k=0;k<S.nests.length;k++)nestContact(S.nests[it%2?S.nests.length-1-k:k]);
   for(const r of S.rods){const h=held.has(r.b);if(h||it%3===0||it===9)rodContact(r,h)}
   if(it%3===0||it===9)for(const b of S.bodies){if(b.x.z-b.rad>S.floor)continue;ground(b,S.floor,held)}}
  friction(S)
-  for(const k of S.joints){const A=S.bodies[k.a],B=S.bodies[k.b];if(slipped(A,B,k).a>.006*grit.joint)k.rest.copy(A.q).invert().multiply(B.q)}}
+  for(const k of S.joints){const A=S.bodies[k.a],B=S.bodies[k.b];if(!k.spin)stop(k,A,B);if(k.slack||held.has(A)||held.has(B)||slipped(A,B,k).a>hold(A,B))k.rest.copy(A.q).invert().multiply(B.q)}}
  if(sw)moveSwitch(grabs);
  for(const k of spins){let d=twist(S,k)-k.was;d=Math.atan2(Math.sin(d),Math.cos(d));d=Math.max(-.3,Math.min(.3,d));
   k.w=held.has(S.bodies[k.b])?k.w*.4+d*.6/1:d*.995;if(Math.abs(k.w)<.002)k.w=0}}
@@ -181,17 +215,26 @@ function load(m){M=m;grabs=[];sel=null;drags.clear();scene=new THREE.Scene();roo
   if(p.hw!==undefined||p.paint){const n=g.attributes.position.count,c3=new Float32Array(n*3),steel=new THREE.Color(0xc9ced6),pc=p.paint&&new Uint8Array(bytes(p.paint)),pal=p.paint&&m.palette.map(h=>new THREE.Color(h));
    for(let k=0;k<n;k++)(p.hw!==undefined&&k>=p.hw*3?steel:pc?pal[pc[k/3|0]]:tint).toArray(c3,k*3);g.setAttribute('color',new THREE.BufferAttribute(c3,3));mat.color.set(0xffffff);mat.vertexColors=true}
   const mesh=new THREE.Mesh(g,mat);mesh.position.copy(c);mesh.userData.i=i;mesh.userData.c=c;root.add(mesh);return mesh});
- sim=makeSim(m.C,parts,m.N||[]);makeSwitch(m);box.getCenter(centre);const ext=box.getSize(new THREE.Vector3());size=ext.length();az=ext.y>ext.x?-.35:-1.25;elev=.7;dist=size*1.6;
+ sim=makeSim(m.C,parts,m.N||[]);makeSwitch(m);box.getCenter(centre);const ext=box.getSize(new THREE.Vector3());size=ext.length();sim.wall={c:centre.clone(),r:size*2.5};az=ext.y>ext.x?-.35:-1.25;elev=.7;dist=size*1.6;
  grid=new THREE.GridHelper(size*6,48,0x46505e,0x2b313a);grid.rotation.x=Math.PI/2;grid.position.set(centre.x,centre.y,sim.floor-.05);scene.add(grid);
  pivot=V([centre.x,centre.y,sim.floor]);setScale(scale);makeGizmo();if(xr)applyAR();
  document.getElementById('note').textContent=m.note+' Drag a part to move it, drag the background to orbit. Shift-drag drops a pin that stays; right-click a pin to remove it.'}
 function setScale(v){scale=clamp(v,.1,10);root.scale.setScalar(scale);root.position.copy(pivot).multiplyScalar(1-scale);root.updateMatrixWorld(true);showScale()}
 function showScale(){const r=document.getElementById('scale');if(!r)return;r.value=Math.log2(scale);r.nextSibling.textContent=scale.toFixed(2)+'×'}
 const toModel=w=>root.worldToLocal(w.clone()),toWorld=p=>root.localToWorld(p.clone());
-// Letting go mid-swing throws the model: keep the speed the pointer had. (Loose, unjointed parts only.)
-function fling(d){const b=d.g.b,all=d.h||[],last=all.length?all[all.length-1][0]:0,h=all.filter(s=>last-s[0]<250);if(performance.now()-last>200||h.length<2||b.ring||sim.joints.length||(sw&&sw.cap&&sw.cap.b===b))return;
- const a=h[0],z=h[h.length-1],v=z[1].clone().sub(a[1]).multiplyScalar(8.3/Math.max(z[0]-a[0],16)).clampLength(0,5);if(v.length()<.4)return;b.px.copy(b.x).sub(v);b.fly=true}
-function addGrab(i,w,pin){if(M.SW&&M.SW.follow.includes(i))i=M.SW.base;const b=sim.bodies[i],g={b,i,p:w.clone().sub(b.x).applyQuaternion(b.q.clone().invert()),t:w.clone(),q0:b.q.clone(),pin:false,dot:new THREE.Mesh(new THREE.SphereGeometry(size*.012),new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false}))};g.dot.renderOrder=3;g.dot.userData.g=g;root.add(g.dot);grabs.push(g);if(pin)setPin(g,true);return g}
+// Every part joined to b, directly or through others.
+function linked(b){const out=new Set([b]);for(let more=true;more;){more=false;for(const k of sim.joints){const A=sim.bodies[k.a],B=sim.bodies[k.b];
+ if(out.has(A)!==out.has(B)){out.add(A).add(B);more=true}}}return[...out]}
+// Letting go mid-swing throws the model: it keeps the speed the pointer had, and spins if it was held off centre.
+function fling(d){const b=d.g.b,all=d.h||[],last=all.length?all[all.length-1][0]:0,h=all.filter(s=>last-s[0]<250);if(performance.now()-last>200||h.length<2||(sw&&sw.cap&&sw.cap.b===b))return;
+ const a=h[0],z=h[h.length-1],v=z[1].clone().sub(a[1]).multiplyScalar(8.3/Math.max(z[0]-a[0],16)).clampLength(0,8);if(v.length()<.6)return;   // slower is putting it down
+ const set=linked(b);if(set.some(p=>p.fix||p.ring||grabs.some(g=>g.b===p)))return;   // anything pinned or frozen holds the lot
+ const c=set.reduce((t,p)=>t.add(p.x),U()).divideScalar(set.length),r=world(b,d.g.p).sub(c);
+ const spin=r.clone().cross(v).multiplyScalar(.4/Math.max(r.lengthSq(),100)).clampLength(0,.08);
+ for(const p of set){p.px.copy(p.x).sub(spin.clone().cross(p.x.clone().sub(c)).add(v));p.w=spin.clone();p.fly=240}
+ log('viewer','threw '+set.length+' part(s) at '+(v.length()*.12).toFixed(2)+' m/s')}
+function addGrab(i,w,pin){if(M.SW&&M.SW.follow.includes(i))i=M.SW.base;const b=sim.bodies[i],set=linked(b);for(const p of set)p.fly=0;   // catching it ends the throw
+ const g={b,i,p:w.clone().sub(b.x).applyQuaternion(b.q.clone().invert()),t:w.clone(),q0:b.q.clone(),pin:false,dot:new THREE.Mesh(new THREE.SphereGeometry(size*.012),new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false}))};g.dot.renderOrder=3;g.dot.userData.g=g;root.add(g.dot);grabs.push(g);if(pin)setPin(g,true);return g}
 function setPin(g,v){g.pin=v;g.dot.material.color.setHex(v?0xe8a33d:0xffffff);log('viewer',(v?'pinned p':'unpinned p')+g.i)}
 function drop(g){if(!g)return;root.remove(g.dot);grabs=grabs.filter(x=>x!==g);for(const[k,d]of drags)if(d.g===g)drags.delete(k);if(sel===g){sel=null;gz.detach()}}
 function select(g){if(sel&&sel!==g&&!sel.pin)drop(sel);sel=g;if(g&&gmode!=='off'){proxy.position.copy(toWorld(world(g.b,g.p)));proxy.quaternion.identity();proxy.scale.set(1,1,1);gz.attach(proxy)}else gz.detach()}

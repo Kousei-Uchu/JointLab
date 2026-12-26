@@ -447,7 +447,12 @@ def fit_sphere(points):
 
     center_guess = np.mean(points, axis=0)
     radius_guess = np.mean(np.linalg.norm(points - center_guess, axis=1))
-    result = least_squares(residuals, np.append(center_guess, radius_guess),
+    def jacobian(params, pts):   # exact, instead of four extra residual passes per step to estimate it
+        d = params[:3] - pts
+        r = np.sqrt(np.einsum('ij,ij->i', d, d))[:, None]
+        return np.hstack([d / np.maximum(r, 1e-12), np.full((len(pts), 1), -1.0)])
+
+    result = least_squares(residuals, np.append(center_guess, radius_guess), jac=jacobian,
                            args=(points,), max_nfev=100)
     return result.x[:3], result.x[3], float(np.sqrt(np.mean(result.fun ** 2)))
 
@@ -482,8 +487,10 @@ def detect_joints(mesh, min_radius=2.5, max_radius=12.0, rmse_thresh=0.12,
             span = keys.max(axis=0) + 1
             flat = (keys[:, 0] * span[1] + keys[:, 1]) * span[2] + keys[:, 2]
             uniq, inv, cnt = np.unique(flat, return_inverse=True, return_counts=True)
+            inv = inv.ravel()
+            mean = np.stack([np.bincount(inv, weights=centres[:, i]) for i in range(3)], axis=1) / cnt[:, None]
             for ui in np.nonzero(cnt >= min_votes)[0]:
-                cands.append((cnt[ui], R, centres[inv == ui].mean(axis=0)))
+                cands.append((cnt[ui], R, mean[ui]))
         cands.sort(key=lambda c: -c[0])
 
         found = []

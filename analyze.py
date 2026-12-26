@@ -2,7 +2,7 @@
 import sys,os,json,base64,subprocess,numpy as np,trimesh
 from scipy import ndimage
 HERE=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,HERE)
-import solve_joints as S, connect_joints as cj, hardware, nest, mxswitch, paint
+import solve_joints as S, connect_joints as cj, hardware, nest, mxswitch, paint, par
 src,out=sys.argv[1],sys.argv[2]; choice=sys.argv[3] if len(sys.argv)>3 else ''
 import logging,runlog,hashlib,zipfile
 RUN=os.environ.get('JOINTLAB_RUN')
@@ -91,46 +91,19 @@ for j in info['joints']:     # unassembled ball/socket: features far apart -> se
         warn.append(f'assembled part {b} onto part {a}'+(f' with parts {sorted(group-{b})}' if len(group)>1 else '')+': check which way it faces')
 pairs={frozenset((at[j['piece']],at[j['piece_b']])) for j in info['joints']}
 exact={frozenset((at[j['piece']],at[j['piece_b']])):j for j in info['joints'] if j['kind']=='pinned_hinge'}
-C=[]
+C=[]; jobs=[]
 for n,pr in enumerate(sorted(pairs,key=sorted)):
-    a,b=sorted(pr,key=lambda k:-ms[k].area); print(f'joint {n+1}/{len(pairs)}',flush=True)
+    a,b=sorted(pr,key=lambda k:-ms[k].area); seat=None
     if pr in exact:   # axis through the two pins: nothing to search for
-        j=exact[pr]; C.append(dict(a=a,b=b,p=np.round(j['pivot'],3).tolist(),ax=np.round(j['axis'],4).tolist(),lim=np.radians(j['lim']).round(3).tolist())); continue
-    P=S.Pair(ms[a],ms[b])
-    if pr in loose:
-        a,b,f=loose[pr]; P=S.Pair(ms[a],ms[b]); c=np.asarray(f['center'])
-        core=S.mf.Manifold.sphere(float(f['radius'])+.8,48).translate(tuple(c))
-        if P.exact:
-            P.A,P.B=P.A-core,P.B-core; P.rest=(P.A^P.B).volume()
-            logging.info('seated pair %d-%d: overlap outside the joint %.2f mm3',a,b,P.rest)
-            if P.rest>5: warn.append(f'parts {a} and {b} overlap after assembly ({P.rest:.0f} mm3): check the fit')
-        r=dict(pivot=c.tolist(),type='ball')
-        if f.get('plane'):   # measure the neck about its own axis, or twisting reads as tipping the flat faces into each other
-            z=np.asarray(f['plane']['n'],float); x=np.cross([0,1.,0],z)
-            if np.linalg.norm(x)<.3: x=np.cross([1.,0,0],z)
-            x/=np.linalg.norm(x); r['frame']=dict(x=x,y=np.cross(z,x),z=z)
-    elif info['is_chainmail']:
-        r=dict(pivot=((ms[a].bounds.mean(0)+ms[b].bounds.mean(0))/2).tolist(),type='link')
-    else:
-        try: r=S.solve(P)
-        except Exception as ex:   # one bad pair must not lose the whole model
-            logging.exception('joint %d-%d failed',a,b); warn.append(f'joint {a}-{b} could not be solved ({type(ex).__name__}): held rigid')
-            r=dict(type='fixed_or_play',pivot=P.centre.tolist(),axis=[0,0,1],limits_deg=[0,0])
-    c=np.array(r['pivot']); e=dict(a=a,b=b,p=np.round(c,3).tolist())
-    if r['type']=='fixed_or_play' and r['limits_deg']!=[0,0]:
-        warn.append(f"joint {a}-{b} barely moves ({r['limits_deg'][1]-r['limits_deg'][0]} degrees)")
-    if r['type'] in ('hinge','fixed_or_play'): e.update(ax=r['axis'],lim=np.radians(r['limits_deg']).round(3).tolist())
-    else:
-        F=list(np.eye(3)) if 'frame' not in r else [np.array(r['frame'][k]) for k in 'xyz']
-        rot=[r['limits_deg'][k] for k in 'xyz'] if 'limits_deg' in r else [[-P.free(c,v,-1),P.free(c,v,1)] for v in F]
-        def travel(d):
-            t=0
-            while P.exact and t<4 and (P.A^P.B.translate(tuple(d*(t+.2)))).volume()-P.rest<=.05: t+=.2
-            return round(t,2)
-        slide=[[0,0]]*3 if pr in loose else [[-travel(-v),travel(v)] for v in np.eye(3)]
-        e.update(frame=[np.round(v,4).tolist() for v in F],rot=np.radians(rot).round(3).tolist(),slide=slide)
-    C.append(e)
-    if 'rot' in e and pr not in loose and all(h-l>6 for l,h in e['rot']): warn.append(f'SUSPECT joint {a}-{b}: spins freely on every axis')
+        j=exact[pr]; jobs.append((n,dict(a=a,b=b,p=np.round(j['pivot'],3).tolist(),ax=np.round(j['axis'],4).tolist(),lim=np.radians(j['lim']).round(3).tolist()))); continue
+    if pr in loose: a,b,seat=loose[pr]
+    jobs.append((n,(n,a,b,ms[a],ms[b],seat,info['is_chainmail'])))
+solved=par.pmap(par.joint,[j for _,j in jobs if isinstance(j,tuple)])
+for n,j in jobs:
+    print(f'joint {n+1}/{len(pairs)}',flush=True)
+    if isinstance(j,dict): C.append(j); continue
+    e,w,records=next(solved); C.append(e); warn+=w
+    for level,msg in records: logging.log(level,'%s',msg)
 joined={k for c in C for k in (c['a'],c['b'])}
 if len(ms)>1: warn+=[f'part {k} is not joined to anything' for k in range(len(ms)) if k not in joined and k not in ringed and not seats and not sw]
 warn+=[f"part {at[u['piece']]} has a {u['kind']} (radius {u['radius']}) with no partner" for u in info.get('unmatched',[]) if u['piece'] in at and at[u['piece']] not in ringed and not seats and not sw]

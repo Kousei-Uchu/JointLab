@@ -17,6 +17,9 @@ Bambu/Orca negative parts are cut out of every normal part of the same object. M
 ## Detail
 Meshes are shown at full resolution. Part clicks are picked on the GPU; the joint solver and physics run on the CPU.
 
+## Detection speed
+Joint detection runs on up to 12 CPU cores. Set the environment variable `JOINTLAB_WORKERS` to change the number (`1` turns it off).
+
 ## Painted colours
 A painted 3MF is drawn in its filament colours, with split triangles subdivided along the paint (`paint.py`).
 Colours are for the viewer only: joints, physics and `model.glb` are unchanged.
@@ -24,6 +27,9 @@ Colours are for the viewer only: joints, physics and `model.glb` are unchanged.
 ## Posing
 **Settings > Friction** sets how much parts grip the desk and each other, and how firmly joints keep their pose (0 = floppy).
 The **Scale** slider (0.25x to 8x) enlarges the whole model; in AR use **Bigger** and **Smaller**. Saved and posted matrices include the scale.
+**Lifting:** pick a model up and the joints you lift hang under their own weight. Set it down and they hold again, in the pose they ended up in.
+**Throwing:** let go of a part while it is still moving to throw it, along with everything jointed to it. It flies, spins, bounces and stays within reach of the grid. Catch it to stop it. Anything pinned or fixed cannot be thrown.
+Ball joints stop dead at their limits, and a diagonal swing is limited the same as a straight one.
 
 ## Nested rings
 Sets of loose rings around one centre get no joints. Each ring is held only by its neighbours' walls.

@@ -1,4 +1,4 @@
-﻿import sys, os, json, numpy as np
+import sys, os, json, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import connect_joints as cj
 import trimesh
@@ -8,6 +8,7 @@ import nest
 import hardware
 import manifold3d
 import pick as picker
+import par
 from scipy.spatial import cKDTree
 
 path = sys.argv[1]
@@ -290,14 +291,11 @@ ringed = {p['idx'] for p in all_pieces if any(p['mesh'] is m for m in loose)}
 # the hub may have gained a handle when fused, which makes it a new mesh: look again at what is left
 ringed |= {all_pieces[k]['idx'] for c in (nest.find([p['mesh'] for p in all_pieces]) if loose else []) for k in c['parts']}
 ringed -= {p['idx'] for p in all_pieces if any(p['mesh'] is m for ma, mb, _ in pinned for m in (ma, mb))}
-for p in all_pieces:
+search = [p for p in all_pieces if p['idx'] not in ringed]
+for p, det in zip(search, par.pmap(par.detect, [p['mesh'] for p in search])):
     piece = p['mesh']
-    if p['idx'] in ringed:
-        continue
-    try:
-        det = cj.detect_joints(piece, min_radius=1.5)
-    except Exception:
-        det = []
+    if len(piece.faces) >= 200:
+        piece.fix_normals()   # detect_joints does this to the part it searches, which was a worker's copy
     for j in det:
         feat = {
             'idx': len(features),
@@ -347,7 +345,9 @@ for fa in features:
             continue
         score = ball['rmse'] + socket['rmse'] + rad_diff * 0.2
         cand.append((score, ball['idx'], socket['idx'], ball['piece'], socket['piece']))
-cand.sort(key=lambda x: x[0])
+# Identical parts fit equally well, to within rounding noise: between equals, the nearest pair wins.
+apart = lambda i, j: float(np.linalg.norm(np.subtract(features[i]['center'], features[j]['center'])))
+cand.sort(key=lambda x: (round(x[0], 3), apart(x[1], x[2])))
 for score, ball_idx, sock_idx, pa, pb in cand:
     if ball_idx in used_features or sock_idx in used_features:
         continue
@@ -490,9 +490,10 @@ def _clean(f):
 joined = {p for c in connections for p in (c['a_piece'], c['b_piece'])}
 taken = {i for c in connections for i in (c['a_feat'], c['b_feat']) if i is not None}
 free = [f for f in features if f['idx'] not in taken and _clean(f)]
-snaps = sorted((b['rmse'] + s['rmse'] + abs(s['radius'] - b['radius']) * 0.2, b['idx'], s['idx'], b['piece'], s['piece'])
+snaps = sorted(((b['rmse'] + s['rmse'] + abs(s['radius'] - b['radius']) * 0.2, b['idx'], s['idx'], b['piece'], s['piece'])
                for b in free if b['kind'] == 'ball' for s in free if s['kind'] == 'socket'
-               if b['piece'] != s['piece'] and abs(s['radius'] - b['radius']) <= 0.6 and not (b['piece'] in joined and s['piece'] in joined))
+               if b['piece'] != s['piece'] and abs(s['radius'] - b['radius']) <= 0.6 and not (b['piece'] in joined and s['piece'] in joined)),
+               key=lambda x: (round(x[0], 3), apart(x[1], x[2])))
 for score, bi, si, pa, pb in snaps:
     if bi in taken or si in taken or (pa in joined and pb in joined):
         continue
