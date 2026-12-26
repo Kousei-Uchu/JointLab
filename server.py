@@ -1,0 +1,136 @@
+"""python server.py (API only)  |  python standalone.py (with UI)"""
+import os,sys,signal,zipfile,json,re,uuid,time,shutil,hashlib,threading,traceback,subprocess,atexit,numpy as np
+from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
+from urllib.parse import urlparse,parse_qs
+import runlog
+HERE=runlog.HERE; DATA=f'{HERE}/data'; DEMO=f'{HERE}/demo_3mfs'; SAVES=f'{HERE}/saves'; PORT=int(os.environ.get('JOINTLAB_PORT',8765))
+runs={}; solving=threading.Lock()
+def note(i,msg):
+    r=runs.get(i); runlog.write(r and r['log'],'server',msg)
+def safe(n): return re.sub(r'[^\w .()-]','_',os.path.basename(n))
+def start(name,body,source,fresh=False,choice=None,ask=False):
+    i=uuid.uuid4().hex; d=f'{DATA}/{i}'; os.makedirs(d); open(f'{d}/{name}','wb').write(body)
+    runs[i]=dict(status='queued',log=runlog.create(name),seen=time.time(),closing=None,name=name)
+    runlog.write(runs[i]['log'],'input',f'received name={name} bytes={len(body)} source={source} re_solve={fresh} id={i}')
+    try:
+        runlog.write(runs[i]['log'],'input',f'sha256={hashlib.sha256(body).hexdigest()} python={sys.version.split()[0]}')
+        for z in zipfile.ZipFile(f'{d}/{name}').infolist(): runlog.write(runs[i]['log'],'input',f'3mf entry {z.filename} {z.file_size}')
+    except zipfile.BadZipFile: runlog.write(runs[i]['log'],'input','not a valid 3mf (zip) file')
+    runs[i]['fresh']=fresh
+    if ask and choice is None:
+        try:
+            import connect_joints as cj, pick
+            found=pick.choices(pick.scan(cj.read_package(f'{d}/{name}')))
+            if len(found)>1:
+                runs[i].update(status='choose',choices=found); note(i,f'waiting for a choice out of {len(found)}'); return i
+        except Exception: note(i,'could not list the plates: '+traceback.format_exc())   # the solve reports the real error
+    go(i,choice or ''); return i
+def go(i,choice):
+    r=runs[i]; d=f'{DATA}/{i}'; r['status']='queued'; r['seen']=time.time()
+    if r['log']: runlog.write(r['log'],'input',f"choice={choice or 'default (first plate)'}")
+    threading.Thread(target=solve,args=(i,d,r['name'],open(f"{d}/{r['name']}",'rb').read(),r['fresh'],choice),daemon=True).start()
+def solve(i,d,name,body,fresh,choice=''):
+    r=runs[i]
+    try:
+        cache=f'{DATA}/cache/{runlog.VERSION}_{hashlib.sha256(body).hexdigest()}_{safe(choice)}'
+        with solving:
+            r['status']='analyzing'; t=time.time()
+            if os.path.exists(f'{cache}/rig.json') and not fresh:
+                for f in ('rig.json','model.glb','joints.json'): shutil.copy(f'{cache}/{f}',d)
+                runlog.write(r['log'],'solver',f'CACHE HIT {cache}: not re-solved (tick "Re-solve" for a full solver log)')
+            else:
+                with open(f'{d}/progress.txt','w') as out:
+                    p=subprocess.run([sys.executable,'-u',f'{HERE}/analyze.py',f'{d}/{name}',d,choice],stdout=out,stderr=subprocess.STDOUT,env={**os.environ,'JOINTLAB_RUN':r['log'],'PYTHONIOENCODING':'utf-8'})
+                runlog.write(r['log'],'solver','process output:\n'+open(f'{d}/progress.txt',errors='replace').read())
+                if p.returncode: raise RuntimeError(f'analysis exited with code {p.returncode}')
+                os.makedirs(cache,exist_ok=True)
+                for f in ('rig.json','model.glb','joints.json'): shutil.copy(f'{d}/{f}',cache)
+        r['status']='ready'; r['seen']=time.time(); note(i,f'ready after {time.time()-t:.1f}s')
+    except Exception:
+        r['status']='failed'; note(i,'FAILED '+traceback.format_exc()); finish(i)
+def finish(i):
+    r=runs.get(i)
+    if r and r['log']:
+        log,r['log']=r['log'],None
+        try: runlog.finish(log)
+        except Exception: traceback.print_exc()
+def reaper():
+    while True:
+        time.sleep(3); now=time.time()
+        for i,r in list(runs.items()):
+            if r['log'] and r['status'] in ('ready','choose') and ((r['closing'] and now>r['closing']) or now-r['seen']>180): finish(i)
+def shutdown():
+    for i in list(runs): note(i,'server shutting down'); finish(i)
+class H(BaseHTTPRequestHandler):
+    def send(self,code,body,kind='application/json'):
+        if not isinstance(body,bytes): body=json.dumps(body).encode()
+        self.send_response(code); self.send_header('Content-Type',kind); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+    def body(self): return self.rfile.read(int(self.headers.get('Content-Length',0)))
+    def handle_one(self,method):
+        u=urlparse(self.path); q={k:v[0] for k,v in parse_qs(u.query).items()}; i=None
+        try:
+            host=self.headers.get('Host','').split(':')[0]
+            if host not in ('127.0.0.1','localhost'): return self.send(403,{'error':'local only'})
+            if method=='GET' and u.path in ('/','/three.js'):
+                return self.send(200,open(f'{HERE}/static/'+('app.html' if u.path=='/' else 'three.min.js'),'rb').read(),'text/html; charset=utf-8' if u.path=='/' else 'text/javascript')
+            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
+            if method=='GET' and u.path=='/gizmo.js': return self.send(200,open(f'{HERE}/static/TransformControls.js','rb').read(),'text/javascript')
+            if method=='GET' and u.path in ('/click_down.wav','/click_up.wav'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'audio/wav')
+            if method=='GET' and u.path=='/alignment.pdf': return self.send(200,open(f'{HERE}/static/alignment_a4.pdf','rb').read(),'application/pdf')
+            if u.path=='/api/demos': return self.send(200,sorted(f for f in (os.listdir(DEMO) if os.path.isdir(DEMO) else []) if f.lower().endswith('.3mf')))
+            if method=='POST' and u.path=='/api/models':
+                if 'demo' in q: name=safe(q['demo']); body=open(f'{DEMO}/{name}','rb').read()
+                else: name=safe(q.get('name','model.3mf')); body=self.body()
+                if not name.lower().endswith('.3mf'): return self.send(400,{'error':'send a .3mf'})
+                i=start(name,body,'demo' if 'demo' in q else 'upload','fresh' in q,q.get('pick'),'ask' in q)
+                return self.send(202,{'id':i,'poser':f'http://127.0.0.1:{PORT}/?id={i}'})
+            m=re.fullmatch(r'/api/models/([0-9a-f]{32})(?:/(\w+))?',u.path)
+            if not m or m[1] not in runs: return self.send(404,{'error':'not found'})
+            i,what=m[1],m[2]; r=runs[i]; d=f'{DATA}/{i}'
+            if method=='GET' and not what:
+                text=open(f'{d}/progress.txt',errors='replace').read() if os.path.exists(f'{d}/progress.txt') else ''
+                j=re.findall(r'joint (\d+)/(\d+)',text)
+                prog=1 if r['status']=='ready' else .95 if 'packaging' in text else .1+.83*int(j[-1][0])/int(j[-1][1]) if j else .05
+                r['seen']=time.time(); return self.send(200,{'status':r['status'],'progress':prog,'message':(text.strip().splitlines() or [r['status']])[-1][:200],**({'choices':r['choices']} if r['status']=='choose' else {})})
+            if method=='GET' and what in ('rig','pose'):
+                return self.send(200,open(f'{d}/{what}.json','rb').read()) if os.path.exists(f'{d}/{what}.json') else self.send(404,{'error':'not ready'})
+            if method=='GET' and what=='saved':
+                f=f"{SAVES}/{safe(q.get('file',''))}"
+                if 'file' in q: note(i,f'load pose {f}'); return self.send(200,open(f,'rb').read())
+                return self.send(200,sorted(n for n in os.listdir(SAVES) if n.startswith(r['name'][:-4]+'_')) if os.path.isdir(SAVES) else [])
+            if method!='POST': return self.send(404,{'error':'not found'})
+            raw=self.body()
+            if what=='log':
+                if not r['log']: r['log']=runlog.create(r['name']); note(i,'page came back after the run was compressed; new folder opened')
+                r['seen']=time.time(); r['closing']=None
+                for stream,line in json.loads(raw): runlog.write(r['log'],stream if stream in ('pose','viewer','client') else 'client',line)
+                return self.send(200,{'ok':True})
+            if what=='pick':
+                if r['status']!='choose' or q.get('pick') not in {c['id'] for c in r['choices']}: return self.send(400,{'error':'no such choice'})
+                go(i,q['pick']); return self.send(202,{'id':i})
+            if what=='close': r['closing']=time.time()+10; note(i,'viewer closed'); return self.send(200,{'ok':True})
+            if what in ('pose','save'):
+                rig=json.load(open(f'{d}/rig.json')); data=json.loads(raw)
+                data.update(units='mm',up='Z',model=r['name'],parts={p:(np.array(M).reshape(4,4).T@np.array(A)).tolist() for p,M,A in zip(rig['pieces'],data['matrices'],rig['assembly'])})
+                data['parts'].update({n:np.array(data['matrices'][k]).reshape(4,4).T.tolist() for n,k in rig.get('extra',[])})   # bearings are already seated in model.glb
+                f=f'{d}/pose.json'
+                if what=='save': os.makedirs(SAVES,exist_ok=True); f=f"{SAVES}/{r['name'][:-4]}_{time.strftime('%Y-%m-%d_%H-%M-%S')}.json"; note(i,f'pose saved {f}')
+                open(f+'.tmp','w').write(json.dumps(data)); os.replace(f+'.tmp',f); return self.send(200,{'file':os.path.basename(f)})
+            return self.send(404,{'error':'not found'})
+        except Exception as e:
+            note(i,f'ERROR {method} {self.path} '+traceback.format_exc()); self.send(500,{'error':str(e)})
+    def do_GET(self): self.handle_one('GET')
+    def do_POST(self): self.handle_one('POST')
+    def log_message(self,f,*a):
+        m=re.search(r'/api/models/([0-9a-f]{32})',self.path)
+        if m: note(m[1],f'{self.address_string()} {f%a}')
+def serve(open_browser=False):
+    os.makedirs(DATA,exist_ok=True); runlog.sweep(); srv=ThreadingHTTPServer(('127.0.0.1',PORT),H)
+    threading.Thread(target=reaper,daemon=True).start(); atexit.register(shutdown)
+    print(f'JointLab {runlog.VERSION} on http://127.0.0.1:{PORT}  (Ctrl+C to stop)',flush=True)
+    if open_browser: import webbrowser; webbrowser.open(f'http://127.0.0.1:{PORT}/')
+    def stop(*_): raise KeyboardInterrupt
+    for sig in (signal.SIGINT,signal.SIGTERM): signal.signal(sig,stop)
+    try: srv.serve_forever()
+    except KeyboardInterrupt: pass
+if __name__=='__main__': serve()

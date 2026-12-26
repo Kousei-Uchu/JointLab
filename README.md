@@ -1,0 +1,49 @@
+# JointLab engine
+    pip install -r requirements.txt
+    python server.py
+
+| Call | Does |
+|---|---|
+| `POST /api/models?name=x.3mf` (file as body) | starts analysis, returns `id` and `poser` URL. Add `&pick=o<id>`, `p<plate>` or `all`; without it the first plate is solved |
+| `GET /api/models/<id>` | `queued`, `analyzing`, `ready` or `failed` (see data/<id>/log.txt) |
+| `GET /api/models/<id>/pose` | per-part 4x4 matrices (mm, Z up), available once the poser window has opened |
+
+Apply each matrix to that part's vertices as they appear in data/<id>/model.glb.
+The viewer serves its own copy of three.js, so it works offline.
+
+## Negative parts
+Bambu/Orca negative parts are cut out of every normal part of the same object. Modifiers and support blockers/enforcers are ignored. A part that gets cut loses its paint (only the command-line export uses paint).
+
+## Detail
+Meshes are shown at full resolution. Part clicks are picked on the GPU; the joint solver and physics run on the CPU.
+
+## Painted colours
+A painted 3MF is drawn in its filament colours, with split triangles subdivided along the paint (`paint.py`).
+Colours are for the viewer only: joints, physics and `model.glb` are unchanged.
+
+## Posing
+**Settings > Friction** sets how much parts grip the desk and each other, and how firmly joints keep their pose (0 = floppy).
+The **Scale** slider (0.25x to 8x) enlarges the whole model; in AR use **Bigger** and **Smaller**. Saved and posted matrices include the scale.
+
+## Nested rings
+Sets of loose rings around one centre get no joints. Each ring is held only by its neighbours' walls.
+
+## Key switches
+A 14 mm square pocket gets the switch in `assets/box_bamboo.npz`; a part with a cross socket goes on its stem. Choose "All parts together", then press and hold the cap.
+
+## Reference checks
+    python check.py
+Put your test models in `reference_3mfs/`. Expected counts are in `references.json`; `python check.py --update` records any other model.
+
+## Standalone
+    python standalone.py
+Opens the UI: pick a file or a demo, watch progress, pose, save (to `saves/`).
+Logs go to `logs/<version>/<time>_<model>/` and are zipped when you leave the model (10 s), after 3 minutes without the page, or on Ctrl+C.
+
+## Quest 3 passthrough (stages 1 and 2)
+With the headset in developer mode and plugged in: `adb reverse tcp:8765 tcp:8765`, then open
+`http://localhost:8765` in the Quest browser, load a model and press **Enter AR**. A white dot
+follows your fingertip; pinch on the desk to place the model. Leave with the headset's menu gesture.
+Close the desktop tab first, so two pages don't post poses.
+
+Pinch to grab, both hands work. The panel over your left wrist has Pin, Freeze, Reset, Save pose, Move model and Exit; press it with a right-hand pinch.

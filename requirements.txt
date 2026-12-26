@@ -1,0 +1,8 @@
+trimesh
+numpy
+scipy
+manifold3d
+rtree
+networkx
+lxml
+shapely

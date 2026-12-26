@@ -1,0 +1,507 @@
+<!doctype html><html><head><meta charset="utf-8"><title>JointLab</title><style>:root{color-scheme:dark}html,body{margin:0;height:100%;background:#15181d;color:#e8eaed;font:14px system-ui}[hidden]{display:none!important}#work{display:flex;flex-direction:column;height:100%}#bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px}button{background:#262b33;color:#e8eaed;border:1px solid #3a414c;border-radius:6px;padding:6px 10px}button.on{background:#e8a33d;color:#15181d}#note{padding:0 10px 6px;color:#aab2bd}#v{flex:1;min-height:0;touch-action:none;overflow:hidden}#home,#prog{max-width:560px;margin:60px auto;display:flex;flex-direction:column;gap:14px;padding:0 16px}#demos{display:flex;flex-wrap:wrap;gap:6px}#choices{display:flex;flex-direction:column;gap:6px}#choices button{text-align:left}#choices small{display:block;color:#aab2bd}progress{width:100%}#panel,#info{position:fixed;right:8px;top:90px;background:#20252d;border:1px solid #3a414c;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;z-index:5}#info{left:8px;right:auto;max-height:70%;overflow:auto;max-width:300px;cursor:pointer}#hud{position:fixed;left:8px;bottom:8px;color:#aab2bd;pointer-events:none}</style></head><body><div id="home"><h2>JointLab</h2><label>Open a .3mf <input type="file" id="file" accept=".3mf"></label><div>Demo models</div><div id="demos"></div><label><input type="checkbox" id="fresh"> Re-solve even if cached</label></div><div id="prog" hidden><progress id="bar2" max="1"></progress><div id="msg"></div><div id="choices"></div></div><div id="work" hidden><div id="bar"></div><div id="note"></div><div id="v"></div><div id="info" hidden></div></div><script src="/three.js"></script><script src="/gizmo.js"></script><script src="/cv.js"></script><script src="/aruco.js"></script><script src="/align.js"></script><script src="/hands.js"></script><script>
+const T3=THREE,Q=()=>new T3.Quaternion(),U=()=>new T3.Vector3(),AX=['x','y','z'];
+const world=(b,l)=>l.clone().applyQuaternion(b.q).add(b.x);
+function turn(b,v){if(b.fix)return;const a=v.length();if(a>1e-9)b.q.premultiply(Q().setFromAxisAngle(v.clone().divideScalar(a),Math.min(a,.15))).normalize()}
+function push(A,pa,d,B,pb,k){const L=d.length();if(L<1e-6)return;const n=d.clone().divideScalar(L),ra=pa.clone().sub(A.x).cross(n),rb=B?pb.clone().sub(B.x).cross(n):null;
+ const w=(A.fix?0:1+A.iI*ra.lengthSq())+(B&&!B.fix?1+B.iI*rb.lengthSq():0);if(!w)return;const l=L*k/w;if(!A.fix)A.x.addScaledVector(n,l);turn(A,ra.multiplyScalar(A.iI*l));if(B){if(!B.fix)B.x.addScaledVector(n,-l);turn(B,rb.multiplyScalar(-B.iI*l))}}
+function depth(n,h,b){const N=n[0]*n[1]*n[2];if(b.length===N)return b;const d=new Uint8Array(N),sx=n[1]*n[2],sy=n[2];
+ for(let i=0;i<N;i++)d[i]=(b[i>>3]>>(7-(i&7)))&1;
+ for(let L=2;L<=5;L++)for(let i=sx+sy+1;i<N-sx-sy-1;i++)if(d[i]>=L-1&&d[i-1]>=L-1&&d[i+1]>=L-1&&d[i-sy]>=L-1&&d[i+sy]>=L-1&&d[i-sx]>=L-1&&d[i+sx]>=L-1)d[i]=L;
+ for(let i=0;i<N;i++)d[i]=Math.min(255,Math.round(d[i]*h*10));return d}
+const _m=new T3.Matrix4(),_r=new T3.Matrix4(),_l=U(),ONE=new T3.Vector3(1,1,1);
+// Friction, 0 to 1, set in Settings. `surface` is parts on the desk and on each other, `joint` is how firmly a joint keeps its pose.
+const grit={surface:.6,joint:.5};
+// Takes sliding out of a velocity: a slow slide stops dead (static friction), a fast one is only slowed.
+const drag=v=>{const l=v.length();return l<.25*grit.surface?v:v.multiplyScalar(.5*grit.surface)};
+// How far a part travels per physics substep. A held part jumps to the pointer in the first substep, so average over the step.
+const moved=(b,held)=>held.has(b)?b.x.clone().sub(b.sx).multiplyScalar(.5):b.x.clone().sub(b.px);
+function contact(A,B,held){const N=U(),still=b=>b.fix||held.has(b);const g=B.g,n=g.n,d=g.d;_m.compose(B.x,B.q,ONE).invert();_r.compose(A.x,A.q,ONE);_m.multiply(_r);
+ const at=(x,y,z)=>x<0||y<0||z<0||x>=n[0]||y>=n[1]||z>=n[2]?0:d[(x*n[1]+y)*n[2]+z];let found=0;
+ for(let k=0;k<A.pts.length;k+=A.skip){const p=A.pts[k];_l.copy(p).applyMatrix4(_m);const x=Math.floor((_l.x-g.lo.x)/g.h),y=Math.floor((_l.y-g.lo.y)/g.h),z=Math.floor((_l.z-g.lo.z)/g.h),v=at(x,y,z);if(!v)continue;
+  const o=U().set(at(x-1,y,z)-at(x+1,y,z),at(x,y-1,z)-at(x,y+1,z),at(x,y,z-1)-at(x,y,z+1));if(!o.lengthSq())continue;
+  const pw=world(A,p);o.normalize().applyQuaternion(B.q);N.add(o);push(A,pw,o.multiplyScalar(Math.min(v/10,.6)),B,pw,.6);if(++found>7)break}
+ if(!found||!N.lengthSq())return;N.normalize();   // rub: take out the sideways part of how the two move past each other
+ const slip=moved(A,held).sub(moved(B,held));slip.addScaledVector(N,-slip.dot(N));const cut=drag(slip),a=still(A),b=still(B);
+ if(!a)A.px.addScaledVector(cut,b?1:.5);if(!b)B.px.addScaledVector(cut,a?-1:-.5)}
+function joint(k,A,B){
+ if(k.hinge){for(const[la,lb]of k.anchors){const pa=world(A,la),pb=world(B,lb);push(A,pa,pb.clone().sub(pa),B,pb,1)}}
+ else{const pa=world(A,k.la),pb=world(B,k.lb),e=pb.clone().sub(pa).applyQuaternion(A.q.clone().invert());
+  const x=U().set(...AX.map((c,i)=>e[c]-Math.max(k.slide[i][0],Math.min(k.slide[i][1],e[c])))).applyQuaternion(A.q);push(A,pa,x,B,pb,1)}
+ const r=A.q.clone().invert().multiply(B.q);if(r.w<0){r.x*=-1;r.y*=-1;r.z*=-1;r.w*=-1}
+ let o;if(k.hinge){if(k.lim[1]-k.lim[0]>6)return;let t=2*Math.atan2(r.x*k.ax.x+r.y*k.ax.y+r.z*k.ax.z,r.w);t=Math.atan2(Math.sin(t),Math.cos(t));
+  o=k.ax.clone().multiplyScalar(t-Math.max(k.lim[0],Math.min(k.lim[1],t)))}
+ else{const s=Math.hypot(r.x,r.y,r.z),v=U().set(r.x,r.y,r.z).multiplyScalar(s>1e-6?2*Math.atan2(s,r.w)/s:2);o=U();
+  k.F.forEach((f,i)=>{const a=v.dot(f);o.addScaledVector(f,a-Math.max(k.rot[i][0],Math.min(k.rot[i][1],a)))})}
+ if(o.lengthSq()>1e-8){o.applyQuaternion(A.q).multiplyScalar(.5);turn(B,o.clone().negate());turn(A,o)}}
+// Nested rings. A wall is radius (in 0.01 mm) by height and angle about the shared axis.
+const TAU=Math.PI*2;
+function wall(g,t,th,z){const u=((th/TAU)*360+360)%360,v=z/g.h*(g.nz-1),i=Math.floor(u)%360,j=Math.min(g.nz-2,Math.max(0,Math.floor(v))),a=u-Math.floor(u),b=v-j,i2=(i+1)%360;
+ return((t[j*360+i]*(1-a)+t[j*360+i2]*a)*(1-b)+(t[(j+1)*360+i]*(1-a)+t[(j+1)*360+i2]*a)*b)/100}
+function wallPoints(g,t){const out=[];for(const f of[.01,.25,.5,.75,.99])for(let d=0;d<360;d+=4.5){const th=d/360*TAU,z=f*g.h,r=wall(g,t,th,z);if(r>0)out.push(new THREE.Vector3(g.o.x+r*Math.cos(th),g.o.y+r*Math.sin(th),g.o.z+z))}return out}
+// How far point p of body P is through body W's wall. side 1: p must stay inside W's inner wall; -1: outside its outer wall.
+function through(P,p,W,side,out){const g=W.ring,t=side>0?g.inner:g.outer,q=_l.copy(p).applyQuaternion(P.q).add(P.x).sub(W.x).applyQuaternion(_qi.copy(W.q).invert()).sub(g.o);
+ if(q.z<0||q.z>g.h)return 0;const r=Math.hypot(q.x,q.y),th=Math.atan2(q.y,q.x),R=wall(g,t,th,q.z);if(!R)return 0;const pen=side*(r-R);
+ if(pen>0&&out){const dt=(wall(g,t,th+.0175,q.z)-wall(g,t,th-.0175,q.z))/.035/Math.max(R,1),dz=(wall(g,t,th,Math.min(g.h,q.z+.25))-wall(g,t,th,Math.max(0,q.z-.25)))/.5,c=Math.cos(th),s=Math.sin(th);
+  out.set(c+dt*s,s-dt*c,-dz);const len=out.length();out.multiplyScalar(-side*pen/(len*len)).applyQuaternion(W.q)}return pen}
+const _qi=new THREE.Quaternion(),_n=new THREE.Vector3(),_o=new THREE.Vector3(),_m2=new THREE.Matrix4();
+function nestSide(P,pts,W,side){const deep=new Array(16).fill(.01),at=new Array(16);
+ // the same test as through(), with the two poses combined once because this runs thousands of times a frame
+ const g=W.ring,t=side>0?g.inner:g.outer,e=_m2.makeRotationFromQuaternion(_qi.copy(W.q).invert().multiply(P.q)).elements,
+  o=_o.copy(P.x).sub(W.x).applyQuaternion(_qi.copy(W.q).invert()).sub(g.o),sz=(g.nz-1)/g.h;
+ for(let k=0;k<pts.length;k++){const p=pts[k],z=e[2]*p.x+e[6]*p.y+e[10]*p.z+o.z;if(z<0||z>g.h)continue;
+  const x=e[0]*p.x+e[4]*p.y+e[8]*p.z+o.x,y=e[1]*p.x+e[5]*p.y+e[9]*p.z+o.y;let u=Math.atan2(y,x)*360/TAU;if(u<0)u+=360;
+  const i=u|0,a=u-i,i0=i%360,i2=(i+1)%360,v=z*sz,j=Math.min(g.nz-2,v|0),b=v-j,m=j*360,n=m+360,
+   R=((t[m+i0]*(1-a)+t[m+i2]*a)*(1-b)+(t[n+i0]*(1-a)+t[n+i2]*a)*b)*.01;
+  if(!R)continue;const d=side*(Math.sqrt(x*x+y*y)-R);if(d<=0)continue;const s=(k%80>>3)%8+(k<pts.length/2?0:8);if(d>deep[s]){deep[s]=d;at[s]=p}}
+ for(const p of at)if(p&&through(P,p,W,side,_n)>0){const pw=world(P,p);push(P,pw,_n.clone(),W,pw,.7)}}
+function nestContact(n){nestSide(n.inner,n.inner.outerPts,n.outer,1);nestSide(n.outer,n.outer.innerPts,n.inner,-1)}
+// A key switch: the cap (and stem) slide along the base's Z, held by a spring, with the bar's click on the way.
+let sw=null,soundOn=true;const clicks={down:new Audio('/click_down.wav'),up:new Audio('/click_up.wav')};
+function click(n){log('viewer','switch '+n);if(!soundOn)return;const a=clicks[n].cloneNode();a.play().catch(e=>log('client','sound '+e.message))}
+function makeSwitch(m){sw=null;const s=m.SW;if(!s)return;const A=sim.bodies[s.base],inv=A.q.clone().invert();
+ const rel=k=>({b:sim.bodies[k],x:sim.bodies[k].x.clone().sub(A.x).applyQuaternion(inv),q:inv.clone().multiply(sim.bodies[k].q)});
+ sw={A,cap:s.cap===null?null:rel(s.cap),follow:s.follow.map(rel),d:0,push:0,down:false,travel:s.travel,click:s.click,spring:null};
+ for(const r of[...sw.follow,...(sw.cap?[sw.cap]:[])]){for(const p of r.b.pts)A.pts.push(p.clone().applyQuaternion(r.q).add(r.x));if(r!==sw.cap)r.b.fix=true}
+ A.rad=Math.max(...A.pts.map(v=>v.length()))+.5;A.iI=2.5/(A.rad*A.rad);
+ for(const p of s.pieces){const q=new Int16Array(bytes(p.v)),pos=new Float32Array(q.length);for(let k=0;k<q.length;k++)pos[k]=q[k]/100+m.o[k%3];
+  let g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setIndex(new THREE.BufferAttribute(new Uint32Array(bytes(p.f)),1));g=g.toNonIndexed();g.computeVertexNormals();
+  const c=meshes[p.part].userData.c;g.translate(-c.x,-c.y,-c.z);const mesh=new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:new THREE.Color(p.c[0],p.c[1],p.c[2]),transparent:p.c[3]<1,opacity:p.c[3],side:THREE.DoubleSide}));
+  mesh.raycast=()=>{};meshes[p.part].add(mesh);if(p.name==='spring')sw.spring={mesh,z:s.springBase+m.o[2]-c.z}}}
+function moveSwitch(grabs){const s=sw,A=s.A;if(!s.cap){for(const r of s.follow)place(r,0);return}
+ const B=s.cap.b,held=!B.fix&&grabs.some(g=>g.b===B);                   // holding the cap presses it
+ s.push=Math.max(0,Math.min(s.travel,s.push+(held?.22:-.22)));
+ if(!s.down&&s.push>=s.click-1e-6&&held){s.down=true;s.push=s.travel;click('down')}
+ else if(s.down&&s.push<s.click-.2){s.down=false;click('up')}
+ const want=s.down?Math.max(s.push,s.click):s.push;s.d+=Math.max(-.7,Math.min(.7,want-s.d));
+ place(s.cap,s.d);for(const r of s.follow)place(r,0);
+ if(s.spring){const k=1-.48*s.d/3.6;s.spring.mesh.scale.z=k;s.spring.mesh.position.z=s.spring.z*(1-k)}}
+function place(r,d){const A=sw.A;r.b.q.copy(A.q).multiply(r.q);r.b.x.copy(r.x);r.b.x.z-=d;r.b.x.applyQuaternion(A.q).add(A.x);r.b.px.copy(r.b.x)}
+// The stick stands far above its rings, where no ring wall reaches it. Treat that part as a solid rod the walls cannot enter.
+function makeRods(parts,bodies){const rods=[];parts.forEach((p,i)=>{const g=p.ring;if(!g)return;const a=meshes[i].geometry.attributes.position,R=[];let top=0;
+ for(let k=0;k<a.count;k++){const z=a.getZ(k)-g.o.z;top=Math.max(top,z);if(z<g.h-.5)continue;const j=Math.floor(z);R[j]=Math.max(R[j]||0,Math.hypot(a.getX(k)-g.o.x,a.getY(k)-g.o.y))}
+ if(top>g.h+1)rods.push({b:bodies[i],g,top,R,rings:bodies.filter((b,j)=>j!==i&&parts[j].ring&&parts[j].ring.chain===g.chain)})});return rods}
+function rodContact(r,held){const T=r.b,g=r.g;for(const W of r.rings){let deep=.05,at=null,out=null;const iq=T.q.clone().invert();
+ for(const list of[W.innerPts,W.outerPts])for(const p of list){const pw=world(W,p),q=pw.clone().sub(T.x).applyQuaternion(iq).sub(g.o);
+  if(q.z<g.h||q.z>r.top)continue;const d=Math.hypot(q.x,q.y),pen=(r.R[Math.floor(q.z)]||r.R[Math.floor(q.z)+1]||3.4)-d;
+  if(pen>deep&&d>1e-3){deep=pen;at=pw;out=U().set(q.x/d,q.y/d,0).applyQuaternion(T.q).multiplyScalar(pen)}}
+ if(!at)continue;
+ if(held&&!T.fix){push(T,at,out.negate(),null,null,1);T.px.copy(T.x)}else push(W,at,out,T,at,.6)}}
+function makeSim(C,parts,N){
+ const bodies=parts.map(p=>{const r=Math.max(...p.pts.map(v=>v.length()));return{x:p.c.clone(),px:p.c.clone(),q:Q(),rad:r+.5,skip:parts.length>30?3:1,iI:2.5/(r*r),pts:p.pts,g:p.g}});
+ let floor=1e9;parts.forEach(p=>p.pts.forEach(v=>floor=Math.min(floor,v.z+p.c.z)));
+ const joints=C.map(j=>{const o=new T3.Vector3(...j.p),A=bodies[j.a],B=bodies[j.b],la=o.clone().sub(A.x),lb=o.clone().sub(B.x);
+  if(j.ax){const ax=new T3.Vector3(...j.ax).normalize();return{a:j.a,b:j.b,hinge:true,ax,lim:j.lim,spin:!!j.spin,w:0,anchors:[-4,4].map(s=>[la.clone().addScaledVector(ax,s),lb.clone().addScaledVector(ax,s)])}}
+  return{a:j.a,b:j.b,la,lb,slide:j.slide,rot:j.rot,F:j.frame.map(f=>new T3.Vector3(...f).normalize())}});
+ const joined=new Set(joints.map(k=>Math.min(k.a,k.b)+','+Math.max(k.a,k.b))),pairs=[];
+ parts.forEach((p,i)=>{if(p.ring){const b=bodies[i];b.ring=p.ring;b.innerPts=wallPoints(p.ring,p.ring.inner);b.outerPts=wallPoints(p.ring,p.ring.outer)}});
+ const inSwitch=i=>M.SW&&(i===M.SW.base||i===M.SW.cap||M.SW.follow.includes(i));
+ const same=(i,j)=>inSwitch(i)&&inSwitch(j)||parts[i].ring&&parts[j].ring&&parts[i].ring.chain===parts[j].ring.chain;   // rings of one set only meet through their walls
+ parts.forEach((_,i)=>parts.forEach((_,j)=>{if(i<j&&!joined.has(i+','+j)&&!same(i,j))pairs.push([i,j])}));
+ joints.forEach(k=>k.rest=bodies[k.a].q.clone().invert().multiply(bodies[k.b].q));
+ const nests=N.map(n=>({outer:bodies[n.o],inner:bodies[n.i]}));
+ return{bodies,joints,pairs,nests,floor,rods:makeRods(parts,bodies)}}
+function ground(b,floor,held){const q=b.q,zx=2*(q.x*q.z-q.w*q.y),zy=2*(q.y*q.z+q.w*q.x),zz=1-2*(q.x*q.x+q.y*q.y);let low=null,lz=floor-b.x.z;
+ for(const p of b.pts){const z=zx*p.x+zy*p.y+zz*p.z;if(z<lz){lz=z;low=p}}
+ if(!low)return;const w=world(b,low);push(b,w,U().set(0,0,floor-w.z),null,null,.6);if(b.fix||held.has(b))return;   // px of a held part records how it was moved: leave it
+ const c=drag(U().set(b.x.x-b.px.x,b.x.y-b.px.y,0));b.px.x+=c.x*.6;b.px.y+=c.y*.6}
+// Joint friction: a joint resists leaving the angle it was left at. Each pass it can only undo a little, so gravity is held
+// and a drag, which turns it much faster, overrides it and leaves it at the new angle.
+const bend=k=>sim.bodies[k.a].q.clone().invert().multiply(sim.bodies[k.b].q);
+function slipped(A,B,k){const d=A.q.clone().invert().multiply(B.q).multiply(k.rest.clone().invert());if(d.w<0){d.x*=-1;d.y*=-1;d.z*=-1;d.w*=-1}
+ const s=Math.hypot(d.x,d.y,d.z),a=2*Math.atan2(s,d.w);return{a,v:U().set(d.x,d.y,d.z).multiplyScalar(s>1e-9?a/s:0)}}
+function stiffen(k,A,B){const{a,v}=slipped(A,B,k);if(a<1e-6||A.fix&&B.fix)return;
+ v.multiplyScalar(Math.min(1,.006*grit.joint/a)*(A.fix||B.fix?1:.5)).applyQuaternion(A.q);turn(B,v.clone().negate());turn(A,v)}
+// A bearing: what it carries turns about the axle and keeps turning (b.spin is its joint).
+function axle(S,k){const A=S.bodies[k.a],o=world(A,k.anchors[0][0]).add(world(A,k.anchors[1][0])).multiplyScalar(.5);return{o,u:k.ax.clone().applyQuaternion(A.q)}}
+function twist(S,k){const r=S.bodies[k.a].q.clone().invert().multiply(S.bodies[k.b].q);return 2*Math.atan2(r.x*k.ax.x+r.y*k.ax.y+r.z*k.ax.z,r.w)}
+function spinBy(S,k,a){const B=S.bodies[k.b],{o,u}=axle(S,k),q=Q().setFromAxisAngle(u,a);B.q.premultiply(q).normalize();for(const v of[B.x,B.px])v.sub(o).applyQuaternion(q).add(o)}
+function dragSpin(S,k,g){const{o,u}=axle(S,k),p=world(g.b,g.p).sub(o),t=g.t.clone().sub(o);p.addScaledVector(u,-p.dot(u));t.addScaledVector(u,-t.dot(u));
+ if(p.length()<1||t.length()<1)return;spinBy(S,k,Math.max(-.035,Math.min(.035,Math.atan2(p.clone().cross(t).dot(u),p.dot(t))*.15)))}
+// Every hand joint is a small ball that pushes parts out of its way (model mm).
+// The test uses the part's surface points, so thin walls and wires can't slip through a ball.
+// f.ignore is the part this hand is closing around, which must not be shoved away.
+function touch(S,held){for(const f of S.fingers)for(const b of S.bodies){if(b.fix||b===f.ignore||held.has(b)||b.x.distanceTo(f.p)>b.rad+f.r)continue;
+ const{lo,h,n,d}=b.g,l=f.p.clone().sub(b.x).applyQuaternion(b.q.clone().invert());
+ const at=(x,y,z)=>x<0||y<0||z<0||x>=n[0]||y>=n[1]||z>=n[2]?0:d[(x*n[1]+y)*n[2]+z];
+ const x=Math.floor((l.x-lo.x)/h),y=Math.floor((l.y-lo.y)/h),z=Math.floor((l.z-lo.z)/h);
+ if(at(x,y,z)){   // the ball's centre is inside the part: leave by the nearest face
+  const out=U().set(at(x-1,y,z)-at(x+1,y,z),at(x,y-1,z)-at(x,y+1,z),at(x,y,z-1)-at(x,y,z+1));
+  const dir=out.lengthSq()?out.applyQuaternion(b.q).negate():b.x.clone().sub(f.p);
+  push(b,f.p,dir.setLength(1.5),null,null,.8);grip(b,f);continue}
+ let best=f.r*f.r,hit=null;for(const p of b.pts){const q=l.distanceToSquared(p);if(q<best){best=q;hit=p}}
+ if(hit){const pw=world(b,hit);push(b,pw,pw.clone().sub(f.p).setLength(Math.min(f.r-Math.sqrt(best),3)),null,null,.6);grip(b,f)}}}
+// Counts a contact, so the part can be carried along by friction at the end of the step.
+function grip(b,f){if(!f.v)return;(b.hv||(b.hv=U())).add(f.v);b.hn=(b.hn||0)+1}
+// Slow slipping stops dead (static friction); fast slipping is only slowed.
+function friction(S){for(const b of S.bodies){if(!b.hn)continue;const hand=b.hv.divideScalar(b.hn),slip=b.x.clone().sub(b.px).sub(hand);slip.multiplyScalar(slip.length()<.5?0:.3);
+ b.px.copy(b.x).sub(hand.add(slip));b.hv.set(0,0,0);b.hn=0}}
+// The part whose surface comes closest to a model-space point, within `reach` mm, or -1.
+function closest(w,reach){let best=-1,bd=reach*reach;sim.bodies.forEach((b,i)=>{if(b.x.distanceTo(w)>b.rad+reach)return;
+ const l=w.clone().sub(b.x).applyQuaternion(b.q.clone().invert());for(const p of b.pts){const q=l.distanceToSquared(p);if(q<bd){bd=q;best=i}}});return best}
+function step(S,grabs){const held=new Map();for(const g of grabs)held.set(g.b,(held.get(g.b)||0)+1);
+ const spins=S.joints.filter(k=>k.spin);for(const b of S.bodies)b.spin=null;for(const k of spins)S.bodies[k.b].spin=k;
+ const rides=b=>b.spin&&!b.fix&&!held.has(S.bodies[b.spin.a]);      // dragged on its own: it turns, the pot stays put
+ for(const k of spins){if(!held.has(S.bodies[k.b])&&!S.bodies[k.b].fix)spinBy(S,k,k.w);k.was=twist(S,k)-(held.has(S.bodies[k.b])?0:k.w)}
+ const anchored=b=>S.joints.some(k=>{const A=S.bodies[k.a],B=S.bodies[k.b],o=A===b?B:B===b?A:null;return o&&(o.fix||held.has(o))});
+ for(const b of held.keys())(b.sx||(b.sx=U())).copy(b.x);
+ for(let s=0;s<2;s++){
+ for(const b of S.bodies){if(b.fix){b.px.copy(b.x);continue}if(held.has(b)){b.px.copy(b.x);continue}const v=b.x.clone().sub(b.px).multiplyScalar(b.fly||b.real?.995:.97).clampLength(0,b.fly?5:b.real?10:.8);if(b.fly&&v.length()<.4)b.fly=false;b.px.copy(b.x);b.x.add(v);b.x.z-=b.real?.68:.05}
+ const near=S.pairs.filter(([i,j])=>S.bodies[i].x.distanceTo(S.bodies[j].x)<S.bodies[i].rad+S.bodies[j].rad);
+ for(let it=0;it<10;it++){
+  for(const g of grabs){const b=g.b;if(sw&&sw.cap&&sw.cap.b===b)continue;if(rides(b)){dragSpin(S,b.spin,g);continue}const p=world(b,g.p),I=b.iI,steady=held.get(b)<2&&!anchored(b);if(steady)b.iI=0;push(b,p,g.t.clone().sub(p).clampLength(0,g.max||.6),null,null,.5);b.iI=I;
+   if(b.fix)continue;if(g.q)b.q.slerp(g.q,.12);else if(steady&&g.q0)b.q.slerp(g.q0,.05);else g.q0=b.q.clone()}
+  if(S.fingers&&it%3===0)touch(S,held);
+  for(let k=0;k<S.joints.length;k++){const j=S.joints[it%2?S.joints.length-1-k:k];joint(j,S.bodies[j.a],S.bodies[j.b]);if(grit.joint&&!j.spin)stiffen(j,S.bodies[j.a],S.bodies[j.b])}
+  if(it===9&&s===1)for(const[i,j]of near){contact(S.bodies[i],S.bodies[j],held);contact(S.bodies[j],S.bodies[i],held)}
+  if(it%3===0||it===9)for(let k=0;k<S.nests.length;k++)nestContact(S.nests[it%2?S.nests.length-1-k:k]);
+  for(const r of S.rods){const h=held.has(r.b);if(h||it%3===0||it===9)rodContact(r,h)}
+  if(it%3===0||it===9)for(const b of S.bodies){if(b.x.z-b.rad>S.floor)continue;ground(b,S.floor,held)}}
+ friction(S)
+  for(const k of S.joints){const A=S.bodies[k.a],B=S.bodies[k.b];if(slipped(A,B,k).a>.006*grit.joint)k.rest.copy(A.q).invert().multiply(B.q)}}
+ if(sw)moveSwitch(grabs);
+ for(const k of spins){let d=twist(S,k)-k.was;d=Math.atan2(Math.sin(d),Math.cos(d));d=Math.max(-.3,Math.min(.3,d));
+  k.w=held.has(S.bodies[k.b])?k.w*.4+d*.6/1:d*.995;if(Math.abs(k.w)<.002)k.w=0}}
+const V=a=>new THREE.Vector3(...a),clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),el=document.getElementById('v'),bar=document.getElementById('bar');
+const R=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});el.appendChild(R.domElement);
+// The GPU the browser actually gave us, so a fallback to the integrated or software one is visible.
+const gpuName=(()=>{const gl=R.getContext(),x=gl.getExtension('WEBGL_debug_renderer_info');return String(gl.getParameter(x?x.UNMASKED_RENDERER_WEBGL:gl.RENDERER))})();
+const cam=new THREE.PerspectiveCamera(35,1,1,5000);cam.up.set(0,0,1);
+let savePose,table,grid,sun,xr=null,scene,root,M,sim,meshes,grabs=[],sel=null,gz,proxy,gmode='off',pivot,scale=1,az=-1.2,elev=.6,dist=300,size=100;const centre=V([0,0,0]),drags=new Map();
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer;
+function load(m){M=m;grabs=[];sel=null;drags.clear();scene=new THREE.Scene();root=new THREE.Group();table=new THREE.Group();scene.add(table);table.add(root);scene.background=new THREE.Color(0x15181d);
+ scene.add(new THREE.HemisphereLight(0xffffff,0x333344,.8));sun=new THREE.DirectionalLight(0xffffff,.5);sun.position.set(1,-2,3);scene.add(sun);
+ const box=new THREE.Box3(),parts=[];
+ meshes=m.parts.map((p,i)=>{const q=new Int16Array(bytes(p.v)),pos=new Float32Array(q.length);for(let k=0;k<q.length;k++)pos[k]=q[k]/100+m.o[k%3];
+  let g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setIndex(new THREE.BufferAttribute(new Uint32Array(bytes(p.f)),1));g=g.toNonIndexed();g.computeVertexNormals();g.computeBoundingBox();box.union(g.boundingBox);
+  const c=g.boundingBox.getCenter(new THREE.Vector3());g.translate(-c.x,-c.y,-c.z);
+  const sq=new Int16Array(bytes(p.s)),pts=[];for(let k=0;k<sq.length;k+=3)pts.push(V([0,1,2].map(a=>sq[k+a]/100+m.o[a])).sub(c));
+  let ring=null;if(p.ring){const r=p.ring;ring={h:r.h,nz:r.nz,chain:r.chain,o:new THREE.Vector3(...r.c).sub(c),inner:new Uint16Array(bytes(r.inner)),outer:new Uint16Array(bytes(r.outer))}}
+  parts.push({c,pts,ring,g:{lo:V(p.vo).sub(c),h:p.h,n:p.n,d:depth(p.n,p.h,new Uint8Array(bytes(p.x)))}});
+  const tint=p.col?new THREE.Color(p.col):new THREE.Color().setHSL((i*.137)%1,.45,.6),mat=new THREE.MeshLambertMaterial({color:tint});
+  if(p.hw!==undefined||p.paint){const n=g.attributes.position.count,c3=new Float32Array(n*3),steel=new THREE.Color(0xc9ced6),pc=p.paint&&new Uint8Array(bytes(p.paint)),pal=p.paint&&m.palette.map(h=>new THREE.Color(h));
+   for(let k=0;k<n;k++)(p.hw!==undefined&&k>=p.hw*3?steel:pc?pal[pc[k/3|0]]:tint).toArray(c3,k*3);g.setAttribute('color',new THREE.BufferAttribute(c3,3));mat.color.set(0xffffff);mat.vertexColors=true}
+  const mesh=new THREE.Mesh(g,mat);mesh.position.copy(c);mesh.userData.i=i;mesh.userData.c=c;root.add(mesh);return mesh});
+ sim=makeSim(m.C,parts,m.N||[]);makeSwitch(m);box.getCenter(centre);const ext=box.getSize(new THREE.Vector3());size=ext.length();az=ext.y>ext.x?-.35:-1.25;elev=.7;dist=size*1.6;
+ grid=new THREE.GridHelper(size*6,48,0x46505e,0x2b313a);grid.rotation.x=Math.PI/2;grid.position.set(centre.x,centre.y,sim.floor-.05);scene.add(grid);
+ pivot=V([centre.x,centre.y,sim.floor]);setScale(scale);makeGizmo();if(xr)applyAR();
+ document.getElementById('note').textContent=m.note+' Drag a part to move it, drag the background to orbit. Shift-drag drops a pin that stays; right-click a pin to remove it.'}
+function setScale(v){scale=clamp(v,.1,10);root.scale.setScalar(scale);root.position.copy(pivot).multiplyScalar(1-scale);root.updateMatrixWorld(true);showScale()}
+function showScale(){const r=document.getElementById('scale');if(!r)return;r.value=Math.log2(scale);r.nextSibling.textContent=scale.toFixed(2)+'×'}
+const toModel=w=>root.worldToLocal(w.clone()),toWorld=p=>root.localToWorld(p.clone());
+// Letting go mid-swing throws the model: keep the speed the pointer had. (Loose, unjointed parts only.)
+function fling(d){const b=d.g.b,all=d.h||[],last=all.length?all[all.length-1][0]:0,h=all.filter(s=>last-s[0]<250);if(performance.now()-last>200||h.length<2||b.ring||sim.joints.length||(sw&&sw.cap&&sw.cap.b===b))return;
+ const a=h[0],z=h[h.length-1],v=z[1].clone().sub(a[1]).multiplyScalar(8.3/Math.max(z[0]-a[0],16)).clampLength(0,5);if(v.length()<.4)return;b.px.copy(b.x).sub(v);b.fly=true}
+function addGrab(i,w,pin){if(M.SW&&M.SW.follow.includes(i))i=M.SW.base;const b=sim.bodies[i],g={b,i,p:w.clone().sub(b.x).applyQuaternion(b.q.clone().invert()),t:w.clone(),q0:b.q.clone(),pin:false,dot:new THREE.Mesh(new THREE.SphereGeometry(size*.012),new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false}))};g.dot.renderOrder=3;g.dot.userData.g=g;root.add(g.dot);grabs.push(g);if(pin)setPin(g,true);return g}
+function setPin(g,v){g.pin=v;g.dot.material.color.setHex(v?0xe8a33d:0xffffff);log('viewer',(v?'pinned p':'unpinned p')+g.i)}
+function drop(g){if(!g)return;root.remove(g.dot);grabs=grabs.filter(x=>x!==g);for(const[k,d]of drags)if(d.g===g)drags.delete(k);if(sel===g){sel=null;gz.detach()}}
+function select(g){if(sel&&sel!==g&&!sel.pin)drop(sel);sel=g;if(g&&gmode!=='off'){proxy.position.copy(toWorld(world(g.b,g.p)));proxy.quaternion.identity();proxy.scale.set(1,1,1);gz.attach(proxy)}else gz.detach()}
+function makeGizmo(){if(gz){gz.detach();gz.dispose()}proxy=new THREE.Object3D();scene.add(proxy);gz=new THREE.TransformControls(cam,R.domElement);scene.add(gz);let q0,s0;
+ gz.addEventListener('dragging-changed',e=>{if(!sel)return;if(e.value){q0=sel.b.q.clone();s0=scale}else{proxy.quaternion.identity();proxy.scale.set(1,1,1);log('viewer','gizmo '+gmode+' p'+sel.i+' done, scale '+scale.toFixed(3))}});
+ gz.addEventListener('objectChange',()=>{if(!sel||!gz.dragging)return;
+  if(gmode==='translate'){sel.t.copy(toModel(proxy.position));sel.t.z=Math.max(sel.t.z,sim.floor)}
+  else if(gmode==='rotate')sel.q=proxy.quaternion.clone().multiply(q0);
+  else{const f=proxy.scale.toArray().reduce((a,v)=>Math.abs(v-1)>Math.abs(a-1)?v:a,1);setScale(s0*Math.abs(f))}});
+ if(gmode!=='off')gz.setMode(gmode)}
+function setGizmo(m){gmode=m;if(m==='off'){if(sel&&!sel.pin)drop(sel);sel=null;gz.detach()}else{gz.setMode(m);if(sel)select(sel)}
+ for(const[k,b]of Object.entries(gizmoButtons))b.className=k===m?'on':'';log('viewer','gizmo '+m)}
+const gizmoButtons={};
+// Physics runs at a fixed 60 Hz whatever the display does; drawing blends the last two steps.
+const STEP=1000/60;let last=0,acc=0,stepMs=0,steps=0;
+function advance(t){const dt=last?Math.min(t-last,100):STEP;last=t;if(paused||(xr&&!xr.placed)){acc=0;return 1}
+ acc+=dt;for(let n=0;acc>=STEP&&n<3;n++){for(const b of sim.bodies){(b.ox||(b.ox=U())).copy(b.x);(b.oq||(b.oq=Q())).copy(b.q)}
+  const t0=performance.now();step(sim,grabs);stepMs+=performance.now()-t0;steps++;acc-=STEP}
+ if(acc>=STEP)acc%=STEP;return acc/STEP}
+function frame(t,xf){const a=advance(performance.now());   // the headset's frame time can run on a different clock
+ frames++;
+ const mid=V([0,0,0]);sim.bodies.forEach((b,i)=>{const o=meshes[i];if(b.ox&&a<1&&!grabs.some(g=>g.b===b)){o.position.lerpVectors(b.ox,b.x,a);o.quaternion.copy(b.oq).slerp(b.q,a)}else{o.position.copy(b.x);o.quaternion.copy(b.q)}mid.add(b.x)});if(!drags.size&&!grabs.length)centre.lerp(toWorld(mid.divideScalar(meshes.length)),.03);
+ if(R.xr.isPresenting){holdPlace(xf);trackTip(xf);findSheet()}else{const w=el.clientWidth,h=el.clientHeight;R.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();
+  cam.position.set(Math.cos(az)*Math.cos(elev),Math.sin(az)*Math.cos(elev),Math.sin(elev)).multiplyScalar(dist*Math.max(1,.8/cam.aspect)).add(centre);cam.lookAt(centre)}
+ for(const g of grabs)g.dot.position.copy(world(g.b,g.p));if(sel&&!gz.dragging)proxy.position.copy(toWorld(world(sel.b,sel.p)));overlay();R.render(scene,cam)}
+// Passthrough AR. The scene is in metres and Y-up there; `table` converts the model (mm, Z-up),
+// so root, the physics and saved poses are the same as on the desktop.
+const tip=new THREE.Mesh(new THREE.SphereGeometry(.006),new THREE.MeshBasicMaterial({color:0xffffff}));
+function pinchPoint(f,src){const ref=R.xr.getReferenceSpace();
+ if(src.hand){const P=['index-finger-tip','thumb-tip'].map(n=>f.getJointPose(src.hand.get(n),ref));
+  return P[0]&&P[1]?V([0,1,2].map(i=>(P[0].transform.position[AX[i]]+P[1].transform.position[AX[i]])/2)):null}
+ const p=f.getPose(src.targetRaySpace,ref);return p?V(AX.map(c=>p.transform.position[c])):null}
+// The part nearest a model-space point, within 20 mm, using each part's voxel grid.
+function nearest(w,bd=20/scale){let best=-1;sim.bodies.forEach((b,i)=>{if(b.x.distanceTo(w)>b.rad+bd)return;
+ const{lo,h,n,d}=b.g,l=w.clone().sub(b.x).applyQuaternion(b.q.clone().invert()),s=Math.max(1,Math.round(1.5/h));
+ const range=a=>{const c=l[AX[a]]-lo[AX[a]];return[Math.max(0,Math.floor((c-bd)/h)),Math.min(n[a]-1,Math.ceil((c+bd)/h))]},[X,Y,Z]=[0,1,2].map(range);
+ for(let x=X[0];x<=X[1];x+=s)for(let y=Y[0];y<=Y[1];y+=s)for(let z=Z[0];z<=Z[1];z+=s)if(d[(x*n[1]+y)*n[2]+z]){
+  const r=Math.hypot(lo.x+(x+.5)*h-l.x,lo.y+(y+.5)*h-l.y,lo.z+(z+.5)*h-l.z);if(r<bd){bd=r;best=i}}});return best}
+const glow=(i,c)=>{if(meshes[i])meshes[i].material.emissive.setHex(sim.bodies[i].fix?0x3366aa:c)};
+function handPose(f,src){const s=src.hand?f.getJointPose(src.hand.get('wrist'),R.xr.getReferenceSpace()):f.getPose(src.targetRaySpace,R.xr.getReferenceSpace());
+ if(!s)return null;const o=s.transform.orientation,p=s.transform.position;
+ return{at:V(AX.map(c=>p[c])),q:table.quaternion.clone().invert().multiply(new THREE.Quaternion(o.x,o.y,o.z,o.w))}}
+const JOINTS=['wrist',...['thumb-metacarpal','thumb-phalanx-proximal','thumb-phalanx-distal','thumb-tip'],...['index','middle','ring','pinky'].flatMap(f=>['metacarpal','phalanx-proximal','phalanx-intermediate','phalanx-distal','tip'].map(s=>f+'-finger-'+s))];
+// Full hands: the standard WebXR hand model (hands.js), skinned on the GPU. It has one bone per tracked joint,
+// so each bone simply takes its joint's position and rotation.
+// Depth first, then colour, so a see-through hand never shows its own insides.
+const handSkin=new THREE.MeshLambertMaterial({color:0x9fd4ff,transparent:true,opacity:.6,depthWrite:false,skinning:true}),
+ handDepth=new THREE.MeshBasicMaterial({colorWrite:false,transparent:true,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1,skinning:true});
+function makeHand(side){const d=HANDS[side],g=new THREE.BufferGeometry(),attr=(name,Type,data,size)=>g.setAttribute(name,new THREE.BufferAttribute(new Type(bytes(data)),size));
+ attr('position',Float32Array,d.p,3);attr('normal',Float32Array,d.n,3);attr('skinWeight',Float32Array,d.w,4);attr('skinIndex',Uint8Array,d.j,4);
+ g.setIndex(new THREE.BufferAttribute(new Uint16Array(bytes(d.i)),1));
+ // The bones are never added to the scene: their world matrices are set straight from the tracking.
+ const floats=new Float32Array(bytes(d.b)),inverse=JOINTS.map((_,i)=>new THREE.Matrix4().fromArray(floats,i*16)),
+  rest=inverse.map(m=>new THREE.Vector3().setFromMatrixPosition(m.clone().invert())),
+  bones=JOINTS.map(()=>new THREE.Bone()),skeleton=new THREE.Skeleton(bones,inverse),group=new THREE.Group();
+ [handDepth,handSkin].forEach((m,i)=>{const mesh=new THREE.SkinnedMesh(g,m);mesh.bind(skeleton,new THREE.Matrix4());mesh.renderOrder=4+i;mesh.frustumCulled=false;group.add(mesh)});
+ return{group,bones,rest,scale:0}}
+// Reads the tracked joints, poses the hand and returns the joints by name.
+function drawHand(f,src,H){const ref=R.xr.getReferenceSpace(),J={},S=H.skin||(H.skin=makeHand(src.handedness==='left'?'left':'right'));
+ const list=JOINTS.map(n=>{const s=f.getJointPose(src.hand.get(n),ref);if(!s)return null;const o=s.transform.orientation;
+  return J[n]={p:V(AX.map(c=>s.transform.position[c])),q:Q().set(o.x,o.y,o.z,o.w),r:s.radius||.008}});
+ // Size the model to this hand once, from the wrist to the middle knuckle (joint 11).
+ if(!S.scale&&list[0]&&list[11])S.scale=clamp(list[0].p.distanceTo(list[11].p)/S.rest[0].distanceTo(S.rest[11]),.8,1.25);
+ const size=V([1,1,1]).multiplyScalar(S.scale||1);
+ list.forEach((j,i)=>{if(j)S.bones[i].matrixWorld.compose(j.p,j.q,size)});
+ if(S.group.parent!==scene)scene.add(S.group);S.group.visible=list.every(j=>j);return J}
+function clearHands(x){for(const H of x.hands.values())if(H.skin)scene.remove(H.skin.group);x.hands.clear()}
+// The solid hand: balls on every joint, along every bone and across the palm, as [joint, joint, how far between].
+const CHAINS=[[0,1,2,3,4],[0,5,6,7,8,9],[0,10,11,12,13,14],[0,15,16,17,18,19],[0,20,21,22,23,24]],
+ SOLID=[...JOINTS.map((_,i)=>[i,i,0]),...CHAINS.flatMap(c=>c.slice(1).map((b,k)=>[c[k],b,.5])),
+  ...[5,10,15].flatMap(m=>[[m,m+5,.5],[m+1,m+6,.5]]),...[5,10,15,20].flatMap(m=>[[m,m+1,.25],[m,m+1,.75]])];
+function solidHand(H,J,pinching,ignore){const now=performance.now(),dt=Math.max(8,Math.min(50,now-(H.t||now-14))),last=H.last||[];H.t=now;H.last=[];
+ SOLID.forEach(([a,b,t],i)=>{const A=J[JOINTS[a]],B=J[JOINTS[b]];if(!A||!B||(pinching&&[3,4,8,9].includes(b)))return;   // fingertips open up to pinch
+  const p=toModel(A.p.clone().lerp(B.p,t)),v=last[i]?p.clone().sub(last[i]).multiplyScalar(8.33/dt):U();H.last[i]=p;   // mm per physics substep
+  xr.fingers.push({p,v,r:(A.r+(B.r-A.r)*t)*1000/scale,ignore})})}
+// Draws the hand, and returns where the palm is and whether the hand is a fist.
+function readHand(f,src,H){const J=drawHand(f,src,H);
+ const w=J.wrist,palm=J['middle-finger-phalanx-proximal'],tips=['middle','ring','pinky'].map(n=>J[n+'-finger-tip']);if(!w||!palm||tips.some(t=>!t))return null;
+ // Curl is fingertip reach over palm length, so it works for any hand size: about 1.9 open, 1.0 in a tight fist.
+ const curl=tips.reduce((a,t)=>a+t.p.distanceTo(w.p),0)/3/w.p.distanceTo(palm.p),t=J['thumb-tip'],i=J['index-finger-tip'],closing=t&&i&&t.p.distanceTo(i.p)<.045;
+ H.fist=curl<(H.fist?1.55:1.35);   // loose enough to count a hand wrapped round a part
+ const centre=palm.p.clone().lerp(w.p,.25),aim=curl<1.75&&!H.palm?closest(toModel(centre),35/scale):-1;
+ // Only a hand that is snapping shut ignores the part in it. A cupped or flat hand stays solid, so it can hold things.
+ const snapping=curl<(H.curl||curl)-.025;H.curl=curl;
+ if(!xr.noTouch)solidHand(H,J,closing,H.fist||snapping?sim.bodies[aim]:undefined);
+ return{palm:centre,fist:H.fist,aim,curl}}
+function letGo(H){const g=H.g;H.g=null;if(!g||!grabs.includes(g))return;if(xr&&xr.pinning){setPin(g,true);return}drop(g);fling({g,h:H.h})}
+let sign;
+function findSheet(){if(!xr||xr.placed){if(sign)scene.remove(sign);return}const r=Align.update(cam);if(!r)return;if(!sign){sign=menuKey(.3,.045,0,0);panel3.remove(sign)}
+ sign.label(r.text);if(!sign.parent)scene.add(sign);sign.position.set(0,-.12,-.6).applyMatrix4(cam.matrixWorld);sign.quaternion.setFromRotationMatrix(cam.matrixWorld);
+ if(r.o){forgetAnchor();xr.at=V(r.o);xr.yaw=r.yaw;xr.first=null;xr.placed=true;scene.remove(flag);placeTable();placePanel();drawPanel(r.text);log('viewer','AR '+r.text+' at '+r3(r.o)+' yaw '+r.yaw.toFixed(2))}}
+function trackTip(f){tip.visible=false;if(!xr||!f)return;xr.fingers=[];
+ for(const H of xr.hands.values())if(H.skin)H.skin.group.visible=false;   // shown again only while tracked
+ for(const src of xr.session.inputSources){const p=pinchPoint(f,src);let H=xr.hands.get(src);if(!H)xr.hands.set(src,H={});
+  if(!xr.placed){if(src.hand)drawHand(f,src,H);if(p){tip.position.copy(p);tip.visible=true}continue}
+  if(!p){H.fresh=false;H.drag=null;letGo(H);continue}
+  table.updateMatrixWorld(true);const hand=src.hand?readHand(f,src,H):null;
+  poke(f,src,H);if(H.drag){panel3.position.copy(p).add(H.drag);panel3.updateMatrixWorld(true);continue}
+  // Fist grab. A closing hand also reads as a pinch, so a part in the palm replaces whatever the pinch picked up.
+  // The half second window lets a part arrive just after the hand closes, without a long-held fist scooping things up.
+  H.since=hand&&hand.fist?H.since||performance.now():0;
+  if(H.since&&!H.palm&&hand.aim>=0&&performance.now()-H.since<500){drop(H.g);H.palm=true;H.sm=null;H.fresh=false;const P0=handPose(f,src);H.g=addGrab(hand.aim,toModel(hand.palm));H.g.max=10;H.h=[];H.wq=P0&&P0.q;H.bq=H.g.b.q.clone();xr.last=H.g.i;
+   log('viewer','AR fist grabbed p'+H.g.i+' curl '+hand.curl.toFixed(2));drawPanel('holding part '+H.g.i)}
+  if(H.palm&&(!hand||!hand.fist)){H.palm=false;letGo(H)}if(H.g&&H.palm)H.fresh=false;
+  const at=H.palm&&hand?hand.palm:p,pose=handPose(f,src);H.sm=H.sm?H.sm.lerp(at,.8):at.clone();table.updateMatrixWorld(true);const w=toModel(H.sm);
+  if(H.fresh){H.fresh=false;if(panelPinch(H,p))continue;
+   const pin=grabs.find(g=>g.pin&&world(g.b,g.p).distanceTo(w)<20/scale);if(pin){drop(pin);continue}
+   const i=nearest(w);log('viewer',i<0?'AR pinch: nothing within 20 mm':'AR pinch grabbed p'+i);drawPanel(i<0?'nothing in reach':'holding part '+i);if(i>=0){glow(H.hover,0);H.hover=-1;H.g=addGrab(i,w);H.g.max=10;H.h=[];H.wq=pose&&pose.q;H.bq=H.g.b.q.clone();xr.last=H.g.i}}
+  const g=H.g;
+  if(g){g.t.copy(w);g.t.z=Math.max(g.t.z,sim.floor);if(pose&&H.wq)g.q=pose.q.clone().multiply(H.wq.clone().invert()).multiply(H.bq);
+   H.h.push([performance.now(),g.t.clone()]);if(H.h.length>12)H.h.shift()}
+  else if(frames%6===0){const i=nearest(w);if(i!==H.hover){glow(H.hover,0);H.hover=i;glow(i,0x335533)}}}
+ sim.fingers=xr.fingers;limitLines()}
+const flag=new THREE.Mesh(new THREE.SphereGeometry(.008),new THREE.MeshBasicMaterial({color:0x44dd66}));
+function placeTable(){table.quaternion.setFromAxisAngle(V([0,1,0]),xr.yaw).multiply(Q().setFromAxisAngle(V([1,0,0]),-Math.PI/2));
+ table.scale.setScalar(.001);table.position.copy(pivot).multiplyScalar(-.001).applyQuaternion(table.quaternion).add(xr.at);table.visible=true}
+// The placement is pinned to a room anchor. Taking the headset off can shift its own origin, but the anchor stays put
+// in the room, and its saved id brings the model back to the same spot next session.
+const ANCHOR='arAnchor';
+function forgetAnchor(){const id=store.get(ANCHOR,'');if(xr.anchor)xr.anchor.delete();xr.anchor=null;xr.anchoring=xr.restoring=false;
+ if(id&&xr.session.deletePersistentAnchor)xr.session.deletePersistentAnchor(id).catch(e=>log('client','anchor delete '+e.message));store.set(ANCHOR,'')}
+function restoreAnchor(){const s=xr,id=store.get(ANCHOR,'');if(!id||!s.session.restorePersistentAnchor)return;
+ s.session.restorePersistentAnchor(id).then(a=>{if(xr!==s||s.placed){a.delete();return}s.anchor=a;s.restoring=true},e=>log('client','anchor restore '+e.message))}
+function holdPlace(f){if(!xr||!f||!(xr.placed||xr.restoring))return;const s=xr,ref=R.xr.getReferenceSpace(),up=V([0,1,0]);
+ if(!s.anchor){if(s.anchoring||!f.createAnchor)return;s.anchoring=true;   // one attempt per placement
+  const at=s.at,q=Q().setFromAxisAngle(up,s.yaw);
+  f.createAnchor(new XRRigidTransform({x:at.x,y:at.y,z:at.z},{x:q.x,y:q.y,z:q.z,w:q.w}),ref).then(async a=>{if(xr!==s||!s.placed||s.at!==at){a.delete();return}
+   s.anchor=a;log('viewer','AR anchored');if(a.requestPersistentHandle)store.set(ANCHOR,await a.requestPersistentHandle())}).catch(e=>log('client','anchor '+e.message));return}
+ const pose=f.getPose(s.anchor.anchorSpace,ref);if(!pose)return;   // tracking not back yet
+ const p=V(AX.map(c=>pose.transform.position[c])),o=pose.transform.orientation,ahead=V([0,0,1]).applyQuaternion(Q().set(o.x,o.y,o.z,o.w)),yaw=Math.atan2(ahead.x,ahead.z);
+ if(s.restoring){s.restoring=false;s.at=p;s.yaw=yaw;s.placed=true;scene.remove(flag);placeTable();placePanel();drawPanel('position restored');log('viewer','AR restored from anchor');return}
+ const turn=Math.atan2(Math.sin(yaw-s.yaw),Math.cos(yaw-s.yaw));if(p.distanceTo(s.at)<.002&&Math.abs(turn)<.003)return;
+ panel3.position.sub(s.at).applyAxisAngle(up,turn).add(p);panel3.rotation.y+=turn;panel3.updateMatrixWorld(true);   // the menu moves with the model
+ s.at=p;s.yaw=yaw;placeTable();for(const H of s.hands.values())H.last=[]}   // a jump is not hand speed
+function applyAR(){Align.reset();setScale(scale);gz.detach();clearHands(xr);
+ sim.bodies.forEach(b=>b.real=true);scene.background=null;grid.visible=false;sun.position.set(1,3,2);scene.add(tip);scene.add(panel3);drawPanel();if(xr.placed)placePanel();else panel3.visible=false;
+ if(xr.placed)placeTable();else table.visible=false}
+function pinch(e){if(!xr)return;if(xr.placed){const H=xr.hands.get(e.inputSource);if(H)H.fresh=true;return}const p=pinchPoint(e.frame,e.inputSource);if(!p)return;
+ p.y-=.008;   // the joints sit about 8 mm above the paper
+ if(!xr.first){xr.first=p;flag.position.copy(p);scene.add(flag);return}
+ const a=xr.first,d=Math.hypot(p.x-a.x,p.z-a.z);xr.first=null;scene.remove(flag);
+ if(d<.03){xr.at=p;xr.yaw=Math.atan2(cam.position.x-p.x,cam.position.z-p.z)}          // twice on one spot: place freely
+ else if(Math.abs(d-.2)<.015){xr.at=a.clone().add(p).multiplyScalar(.5);xr.yaw=Math.atan2(a.z-p.z,p.x-a.x)}
+ else{log('viewer','AR marks '+(d*1000).toFixed(0)+' mm apart, expected 200; start again at mark 1');return}
+ forgetAnchor();xr.placed=true;tip.visible=false;placeTable();placePanel();log('viewer','AR placed at '+r3(p.toArray()))}
+function leaveAR(){if(!xr)return;const s0=xr;if(sign)scene.remove(sign);scene.remove(flag);[...grabs].filter(g=>!g.pin).forEach(drop);sim.fingers=null;clearHands(s0);sim.bodies.forEach((b,i)=>{b.real=false;glow(i,0)});xr=null;R.setClearAlpha(1);cam.near=1;cam.far=5000;cam.updateProjectionMatrix();
+ scene.background=new THREE.Color(0x15181d);grid.visible=true;sun.position.set(1,-2,3);scene.remove(tip);scene.remove(panel3);lines.forEach(l=>l.visible=false);
+ table.position.set(0,0,0);table.quaternion.identity();table.scale.set(1,1,1);table.visible=true;setScale(scale);log('viewer','AR ended')}
+async function enterAR(){const session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['local-floor'],optionalFeatures:["hand-tracking","anchors"]});
+ [...grabs].forEach(drop);drags.clear();xr={session,placed:false,hands:new Map()};
+ session.addEventListener('end',leaveAR);session.addEventListener('selectstart',pinch);
+ session.addEventListener('selectend',e=>{const H=xr&&xr.hands.get(e.inputSource);if(H){H.fresh=false;H.drag=null;if(!H.palm)letGo(H)}});
+ applyAR();R.setClearAlpha(0);cam.near=.01;cam.far=10;cam.updateProjectionMatrix();
+ try{R.xr.enabled=true;R.xr.setReferenceSpaceType('local-floor');await R.xr.setSession(session);log('viewer','AR started');restoreAnchor()}
+ catch(e){session.end();throw e}}
+// Menu: real buttons standing beside the model. Push them with a fingertip; pinch the top bar to move the menu.
+const NAMES=['Pin','Freeze','Reset','Save pose','Move model','Exit','Touch on/off','Bigger','Smaller'],panel3=new THREE.Group();
+function menuKey(w,h,x,y){const c=document.createElement('canvas');c.width=w*5000;c.height=h*5000;const tex=new THREE.CanvasTexture(c),side=new THREE.MeshBasicMaterial({color:0x20252d}),
+  m=new THREE.Mesh(new THREE.BoxGeometry(w,h,.012),[side,side,side,side,new THREE.MeshBasicMaterial({map:tex}),side]);m.position.set(x,y,0);panel3.add(m);
+ m.label=(t,bg)=>{const g=c.getContext('2d');g.fillStyle=bg||'#3a414c';g.fillRect(0,0,c.width,c.height);g.fillStyle='#fff';g.font='30px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(t,c.width/2,c.height/2);tex.needsUpdate=true};return m}
+const keys=NAMES.map((n,i)=>menuKey(.052,.034,(i%2-.5)*.058,.04-(i>>1)*.04)),head=menuKey(.11,.022,0,.074);
+function drawPanel(msg){keys.forEach((m,i)=>m.label(NAMES[i],i===0&&xr&&xr.pinning?'#b5761f':''));head.label(msg||'\u2261 drag me','#20252d')}
+function placePanel(){const half=pivot?size*.0005*.7*scale:.1,right=V([Math.cos(xr.yaw),0,-Math.sin(xr.yaw)]);panel3.position.copy(xr.at).addScaledVector(right,half+.09);panel3.position.y+=.13;
+ panel3.rotation.set(-.5,xr.yaw,0,'YXZ');panel3.visible=true;panel3.updateMatrixWorld(true)}
+function poke(f,src,H){if(!panel3.visible||H.g||H.drag)return;const ref=R.xr.getReferenceSpace(),s=src.hand?f.getJointPose(src.hand.get('index-finger-tip'),ref):f.getPose(src.targetRaySpace,ref);if(!s)return;
+ const l=panel3.worldToLocal(V(AX.map(c=>s.transform.position[c]))),was=H.tip;H.tip=l.clone();
+ keys.forEach((m,i)=>{const over=Math.abs(l.x-m.position.x)<.026&&Math.abs(l.y-m.position.y)<.017&&l.z>-.025&&l.z<.006;if(over)m.position.z=Math.max(-.008,l.z-.006);else if(H.on===i)m.position.z=0;
+  if(over&&l.z<0&&was&&was.z>=0&&H.on!==i){H.on=i;press(NAMES[i])}else if(H.on===i&&!over){H.on=-1;m.position.z=0}})}
+function panelPinch(H,p){if(!panel3.visible)return false;const l=panel3.worldToLocal(p.clone());if(Math.abs(l.x)>.07||l.y<-.14||l.y>.095||Math.abs(l.z)>.04)return false;
+ if(l.y>.055)H.drag=panel3.position.clone().sub(p);return true}
+function press(n){log('viewer','AR button '+n);
+ if(n==='Pin'){xr.pinning=!xr.pinning;drawPanel(xr.pinning?'releases now pin':'')}
+ else if(n==='Freeze'){const b=sim.bodies[xr.last];if(b){b.fix=!b.fix;b.px.copy(b.x);glow(xr.last,0);drawPanel(b.fix?'last part frozen':'unfrozen')}else drawPanel('grab a part first')}
+ else if(n==='Reset'){xr.last=undefined;load(M);makeOverlay()}
+ else if(n==='Save pose')savePose().then(()=>drawPanel('saved'),()=>drawPanel('save failed'));
+ else if(n==='Move model'){[...grabs].forEach(drop);sim.fingers=null;clearHands(xr);forgetAnchor();xr.placed=false;table.visible=panel3.visible=false}
+ else if(n==='Bigger'||n==='Smaller'){[...grabs].filter(g=>!g.pin).forEach(drop);setScale(scale*(n==='Bigger'?1.25:.8));placePanel();drawPanel('scale '+scale.toFixed(2)+'×')}
+ else if(n==='Touch on/off'){xr.noTouch=!xr.noTouch;drawPanel(xr.noTouch?'touch off':'touch on')}
+ else xr.session.end()}
+// Stage 5: a line from your fingers to the part when it can't follow (joint limit, wall or pin).
+const lines=[];
+function limitLines(){let n=0;for(const H of xr.hands.values()){const g=H.g;if(!g||!grabs.includes(g))continue;const a=world(g.b,g.p);if(a.distanceTo(g.t)<12)continue;
+  const l=lines[n]||(lines[n]=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xff8855,depthTest:false})));
+  l.geometry.setFromPoints([a,g.t]);l.frustumCulled=false;l.visible=true;root.add(l);n++}
+ for(;n<lines.length;n++)lines[n].visible=false}
+const ray=new THREE.Raycaster(),ndc=e=>{const b=R.domElement.getBoundingClientRect();return{x:(e.clientX-b.left)/b.width*2-1,y:1-(e.clientY-b.top)/b.height*2}};
+const facing=w=>new THREE.Plane().setFromNormalAndCoplanarPoint(cam.getWorldDirection(new THREE.Vector3()),w);
+const dragging=()=>[...drags.values()].filter(d=>d.g).pop();
+// GPU picking: draw just the pixel under the pointer, with the part number in alpha and the distance
+// from the camera in RGB. This avoids testing hundreds of thousands of triangles on the CPU per click.
+const pickTarget=new THREE.WebGLRenderTarget(1,1),pickPixel=new Uint8Array(4),pickMaterials=[];
+const pickMaterial=i=>pickMaterials[i]||(pickMaterials[i]=new THREE.ShaderMaterial({uniforms:{id:{value:i+1},far:{value:cam.far}},
+ vertexShader:'varying float depth;void main(){vec4 p=modelViewMatrix*vec4(position,1.);depth=-p.z;gl_Position=projectionMatrix*p;}',
+ fragmentShader:'uniform float id,far;varying float depth;void main(){float v=floor(clamp(depth/far,0.,1.)*16777215.+.5);gl_FragColor=vec4(floor(v/65536.),floor(mod(v,65536.)/256.),mod(v,256.),id)/255.;}'}));
+function gpuPick(e){
+ if(meshes.length>254)return ray.intersectObjects(meshes)[0];   // one byte only holds 254 part numbers
+ const box=R.domElement.getBoundingClientRect(),w=Math.floor(box.width),h=Math.floor(box.height),x=Math.floor(e.clientX-box.left),y=Math.floor(e.clientY-box.top);
+ if(x<0||y<0||x>=w||y>=h)return;
+ const materials=meshes.map(o=>o.material),background=scene.background,clear=R.getClearColor(new THREE.Color()),alpha=R.getClearAlpha();
+ meshes.forEach((o,i)=>{o.material=pickMaterial(i);o.layers.enable(1)});   // layer 1 leaves out the grid, pins and gizmo
+ scene.background=null;R.setClearColor(0,0);cam.layers.set(1);cam.setViewOffset(w,h,x,y,1,1);
+ R.setRenderTarget(pickTarget);R.render(scene,cam);R.readRenderTargetPixels(pickTarget,0,0,1,1,pickPixel);
+ R.setRenderTarget(null);cam.clearViewOffset();cam.layers.set(0);scene.background=background;R.setClearColor(clear,alpha);
+ meshes.forEach((o,i)=>o.material=materials[i]);
+ const[r,g,b,id]=pickPixel;if(!id)return;
+ const depth=(r*65536+g*256+b)/16777215*cam.far;
+ ray.setFromCamera({x:(x+.5)/w*2-1,y:1-(y+.5)/h*2},cam);
+ const along=ray.ray.direction.dot(cam.getWorldDirection(new THREE.Vector3()));
+ return{object:meshes[id-1],point:ray.ray.at(depth/along,new THREE.Vector3())}}
+el.oncontextmenu=e=>e.preventDefault();
+el.onpointerdown=e=>{if(gz.dragging||gz.axis)return;el.setPointerCapture(e.pointerId);scene.updateMatrixWorld(true);ray.setFromCamera(ndc(e),cam);
+ const pin=ray.intersectObjects(grabs.map(g=>g.dot))[0],hit=gpuPick(e);
+ if(pin){const g=pin.object.userData.g;if(e.button===2){drop(g);return}if(gmode!=='off'){select(g);return}drags.set(e.pointerId,{g,plane:facing(pin.point)})}
+ else if(hit&&e.button===0){const g=addGrab(hit.object.userData.i,toModel(hit.point),e.shiftKey);if(gmode!=='off'){select(g);return}drags.set(e.pointerId,{g,plane:facing(hit.point)})}
+ else{if(sel&&!sel.pin)drop(sel);sel=null;gz.detach();drags.set(e.pointerId,{at:[e.clientX,e.clientY]})}};
+el.onpointermove=e=>{const d=drags.get(e.pointerId);if(!d)return;if(d.g){ray.setFromCamera(ndc(e),cam);const w=new THREE.Vector3();if(ray.ray.intersectPlane(d.plane,w)){d.g.t.copy(toModel(w));d.g.t.z=Math.max(d.g.t.z,sim.floor);(d.h=d.h||[]).push([performance.now(),d.g.t.clone()]);if(d.h.length>12)d.h.shift()}}
+ else{az-=(e.clientX-d.at[0])*.008;elev=clamp(elev+(e.clientY-d.at[1])*.008,-.05,1.5);d.at=[e.clientX,e.clientY]}};
+el.onpointerup=el.onpointercancel=e=>{const d=drags.get(e.pointerId);drags.delete(e.pointerId);if(d&&d.g&&!d.g.pin){drop(d.g);fling(d)}};
+function button(t,f){const b=document.createElement('button');b.textContent=t;b.onclick=()=>f(b);bar.appendChild(b);return b}
+button('Reset',()=>{load(M);makeOverlay()});
+const store={get(k,d){try{return localStorage.getItem(k)||d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let mode=store.get('wheelMode','depth'),key=store.get('wheelKey','KeyR'),binding=false;
+const panel=document.createElement('div');panel.id='panel';panel.hidden=true;
+panel.innerHTML='<b>Scroll wheel while holding a part</b><label><input type="radio" name="wm" value="depth"> Push away / pull closer</label><label><input type="radio" name="wm" value="rotate"> Tip toward / away from you</label><div>Switch key: <button id="kb"></button></div><b>Friction</b><label>Surfaces <input type="range" data-grit="surface" min="0" max="1" step="0.05"></label><label>Joints <input type="range" data-grit="joint" min="0" max="1" step="0.05"></label>';
+document.body.appendChild(panel);
+const hud=document.createElement('div');hud.id='hud';document.body.appendChild(hud);
+const keyName=c=>c.replace(/^(Key|Digit)/,''),kb=panel.querySelector('#kb');
+function show(){panel.querySelectorAll('[name=wm]').forEach(r=>r.checked=r.value===mode);kb.textContent=binding?'Press a key (Esc cancels)':keyName(key);
+ hud.textContent='Wheel: '+(mode==='depth'?'push / pull':'tip away / toward')+' while holding ('+keyName(key)+' switches), otherwise zoom. A freeze · P pin · 1 move, 2 rotate, 3 scale, 0 gizmo off · Del removes the selected handle · GPU: '+gpuName}
+function setMode(m){mode=m;store.set('wheelMode',m);show()}
+panel.querySelectorAll('[name=wm]').forEach(r=>r.onchange=()=>{setMode(r.value);r.blur()});
+kb.onclick=()=>{binding=true;kb.blur();show()};
+panel.querySelectorAll('[data-grit]').forEach(r=>{const k=r.dataset.grit,v=parseFloat(store.get('grit.'+k,''));if(v>=0&&v<=1)grit[k]=v;r.value=grit[k];
+ r.oninput=()=>grit[k]=+r.value;r.onchange=()=>{store.set('grit.'+k,r.value);log('viewer','friction '+k+' '+r.value);r.blur()}});
+addEventListener('keydown',e=>{if(binding){e.preventDefault();if(e.code!=='Escape'&&e.code!=='KeyA'){key=e.code;store.set('wheelKey',key)}binding=false;show();return}
+ const d=dragging(),g=d?d.g:sel;
+ if(e.code==='KeyA'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&g){const b=g.b;b.fix=!b.fix;b.px.copy(b.x);
+  meshes[g.i].material.emissive.setHex(b.fix?0x3366aa:0);if(b.fix)grabs.filter(x=>x.b===b).forEach(drop);return}
+ if(e.code===key&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();setMode(mode==='depth'?'rotate':'depth');return}
+ if(e.ctrlKey||e.metaKey||e.altKey||e.repeat)return;
+ if(e.code==='KeyP'&&g)setPin(g,!g.pin);
+ if((e.code==='Delete'||e.code==='Backspace')&&g)drop(g);
+ if(e.code==='Escape'){if(sel&&!sel.pin)drop(sel);sel=null;gz.detach()}
+ const m={Digit0:'off',Digit1:'translate',Digit2:'rotate',Digit3:'scale'}[e.code];if(m)setGizmo(m)});
+button('Settings',b=>{panel.hidden=!panel.hidden;b.className=panel.hidden?'':'on';b.blur()});show();
+addEventListener('wheel',e=>{const h=dragging();if(!h&&!el.contains(e.target))return;e.preventDefault();
+ const d=clamp(e.deltaY*(e.deltaMode?33:1),-120,120);if(!h){dist*=Math.exp(d*.001);return}
+ const g=h.g,view=cam.getWorldDirection(new THREE.Vector3());
+ if(mode==='depth'){const w=toWorld(g.t).addScaledVector(view,-d*size*.0004);g.t.copy(toModel(w));g.t.z=Math.max(g.t.z,sim.floor);h.plane=facing(toWorld(g.t))}
+ else{if(!g.q)g.q=g.b.q.clone();g.q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld,0),d*.0025))}},{passive:false});
+
+
+let paused=false,frames=0,dbg,showJ=false;
+const matrices=()=>meshes.map((o,i)=>root.matrix.clone().multiply(new THREE.Matrix4().compose(sim.bodies[i].x,sim.bodies[i].q,new THREE.Vector3(1,1,1))).multiply(new THREE.Matrix4().makeTranslation(-o.userData.c.x,-o.userData.c.y,-o.userData.c.z)).toArray().map(v=>+v.toFixed(4)));
+const state=()=>sim.bodies.map(b=>({p:b.x.toArray(),q:b.q.toArray(),fix:!!b.fix}));
+const r3=a=>a.map(v=>v.toFixed(2)).join(',');
+function info(){const t=$('info');t.innerHTML='';const add=(s,f)=>{const d=document.createElement('div');d.textContent=s;d.onclick=f;t.appendChild(d)};
+ add(M.name+': '+meshes.length+' parts, '+M.C.length+' joints');if(M.note)M.note.split(' · ').forEach(w=>add('⚠ '+w));
+ M.C.forEach((k,n)=>add('#'+n+' p'+k.a+'→p'+k.b+(k.ax?' hinge '+k.lim.map(v=>Math.round(v*57.3)):' free '+k.rot.map(r=>Math.round((r[1]-r[0])*57.3))),()=>{const h=[k.a,k.b];meshes.forEach((o,i)=>{o.material.transparent=!h.includes(i);o.material.opacity=h.includes(i)?1:.15});log('viewer','inspect joint '+n+' '+JSON.stringify(k))}));
+ add('(click here to clear highlight)',()=>meshes.forEach(o=>o.material.opacity=1))}
+function makeOverlay(){dbg=new THREE.Group();root.add(dbg);const mat=c=>new THREE.MeshBasicMaterial({color:c,depthTest:false});
+ sim.joints.forEach(k=>{const s=new THREE.Mesh(new THREE.SphereGeometry(size*.008),mat(k.hinge?0x44ddff:0xffcc33)),g=new THREE.BufferGeometry().setFromPoints([V([0,0,0]),V([0,0,0]),V([0,0,0]),V([0,0,0])]),l=new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0xffffff,depthTest:false}));s.userData={k,l};s.renderOrder=l.renderOrder=2;l.frustumCulled=false;dbg.add(s,l)})}
+function overlay(){if(!dbg)return;dbg.visible=showJ;if(!showJ)return;dbg.children.forEach(s=>{const k=s.userData.k;if(!k)return;const A=sim.bodies[k.a],B=sim.bodies[k.b],p=world(A,k.hinge?k.anchors[0][0]:k.la),e=k.hinge?world(A,k.anchors[1][0]):p;
+ s.position.copy(p).add(e).multiplyScalar(.5);const P=s.userData.l.geometry.attributes.position;[p,e,A.x,B.x].forEach((v,i)=>P.setXYZ(i,v.x,v.y,v.z));P.needsUpdate=true})}
+let held='',fixed=[],lastMode,lastPose=[],sent='';
+function watch(){const h=grabs.map(g=>'p'+g.i+(g.pin?' pinned':'')+' at '+r3(g.t.toArray())+(g.q?' twist '+r3(g.q.toArray()):'')).join('; ');
+ if(h!==held){log('viewer',h?'holding '+h:'released all');held=h}
+ sim.bodies.forEach((b,i)=>{if(!!b.fix!==!!fixed[i]){fixed[i]=b.fix;log('viewer',(b.fix?'froze p':'released freeze p')+i+' at '+r3(b.x.toArray()))}});
+ if(mode!==lastMode){lastMode=mode;log('viewer','wheel mode '+mode+' key '+key)}
+ sim.bodies.forEach((b,i)=>{const s=r3(b.x.toArray())+' q '+r3(b.q.toArray());if(s!==lastPose[i]){lastPose[i]=s;log('pose','p'+i+' '+s)}});
+ const body=JSON.stringify({matrices:matrices(),scale});if(body!==sent){sent=body;fetch('/api/models/'+id+'/pose',{method:'POST',body}).catch(e=>{sent='';console.warn('pose post failed '+e)})}}
+function scaleSlider(){const l=document.createElement('label');l.innerHTML='Scale <input type="range" id="scale" min="-2" max="3" step="0.01"><span></span>';bar.appendChild(l);
+ const r=l.querySelector('input');r.oninput=()=>setScale(2**r.value);r.onchange=()=>{log('viewer','scale '+scale.toFixed(3));r.blur()};showScale()}
+function startViewer(rig){load(rig);makeOverlay();info();
+ log('viewer','loaded '+rig.name+' parts='+rig.parts.length+' joints='+rig.C.length+' warnings='+rig.note);log('client','ua='+navigator.userAgent+' view='+el.clientWidth+'x'+el.clientHeight);
+ button('Debug joints',b=>{showJ=!showJ;b.className=showJ?'on':'';log('viewer','debug joints '+showJ)});
+ button('Wireframe',b=>{meshes.forEach(o=>o.material.wireframe=!o.material.wireframe);b.className=meshes[0].material.wireframe?'on':'';log('viewer','wireframe '+b.className)});
+ button('Joint list',()=>{$('info').hidden=!$('info').hidden;log('viewer','joint list '+!$('info').hidden)});
+ button('Pause physics',b=>{paused=!paused;b.className=paused?'on':'';log('viewer','paused '+paused)});
+ ['translate','rotate','scale'].forEach((m,n)=>gizmoButtons[m]=button(['Move','Rotate','Scale all'][n]+' gizmo',()=>setGizmo(gmode===m?'off':m)));
+ button('Clear pins',()=>[...grabs].forEach(drop));
+ scaleSlider();
+ if(M.SW){button('X-ray',b=>{const on=b.className!=='on';b.className=on?'on':'';for(const o of meshes){o.material.transparent=on;o.material.opacity=on?.22:1;o.material.depthWrite=!on}});
+  button('Sound on',b=>{soundOn=!soundOn;b.textContent=soundOn?'Sound on':'Sound off'})}
+ button('Unfreeze all',()=>{sim.bodies.forEach(b=>b.fix=false);meshes.forEach(o=>o.material.emissive.setHex(0))});
+ button('Save pose',savePose=async()=>{const r=await j('/api/models/'+id+'/save',{method:'POST',body:JSON.stringify({matrices:matrices(),state:state(),scale})});$('note').textContent='Saved saves/'+r.file;log('viewer','saved '+r.file)});
+ button('Load last save',async()=>{const l=await j('/api/models/'+id+'/saved');if(!l.length){$('note').textContent='No saves for this model yet';return}
+  const d=await j('/api/models/'+id+'/saved?file='+encodeURIComponent(l[l.length-1]));[...grabs].forEach(drop);setScale(d.scale||1);d.state.forEach((s,i)=>{const b=sim.bodies[i];b.x.fromArray(s.p);b.px.copy(b.x);b.q.fromArray(s.q);b.fix=s.fix;meshes[i].material.emissive.setHex(s.fix?0x3366aa:0)});sim.joints.forEach(k=>k.rest=bend(k));log('viewer','loaded save '+l[l.length-1])});
+ button('Open another',()=>location.href='/');
+ el.addEventListener('pointerup',()=>log('viewer','camera az='+az.toFixed(2)+' elev='+elev.toFixed(2)+' dist='+dist.toFixed(0)));addEventListener('wheel',e=>log('viewer','wheel '+e.deltaY+' holding='+!!dragging()),{passive:true});
+ addEventListener('resize',()=>log('viewer','resize '+el.clientWidth+'x'+el.clientHeight));
+ setInterval(watch,250);setInterval(()=>{log('viewer','fps '+(frames/5).toFixed(1)+' step ms '+(steps?stepMs/steps:0).toFixed(1)+(xr?' in AR':''));frames=stepMs=steps=0},5000);
+ if(navigator.xr)navigator.xr.isSessionSupported('immersive-ar').then(ok=>{if(ok)button('Enter AR',async()=>{try{if(!Align.ready&&!xr){try{log('client','camera '+await Align.camera());$('note').textContent='Camera ready. Press Enter AR again.';return}catch(e){console.warn('camera '+e.message)}}
+   await enterAR()}catch(e){console.error('AR '+e.message);$('note').textContent='AR failed: '+e.message}})});
+ R.setAnimationLoop(frame)}
+setInterval(flush,2000);
+const $=id=>document.getElementById(id),Qs=new URLSearchParams(location.search),j=async(u,o)=>{const r=await fetch(u,o);if(!r.ok)throw new Error(u+' '+r.status);return r.json()};
+let id=Qs.get('id'),queue=[];const log=(s,m)=>{queue.push([s,m]);if(queue.length>5000)queue.shift()};
+for(const k of ['log','warn','error']){const o=console[k].bind(console);console[k]=(...a)=>{log('client',k+' '+a.join(' '));o(...a)}}
+addEventListener('error',e=>log('client','uncaught '+e.message+' '+e.filename+':'+e.lineno));addEventListener('unhandledrejection',e=>log('client','rejection '+e.reason));
+async function flush(){if(!id)return;const b=queue;queue=[];try{await j('/api/models/'+id+'/log',{method:'POST',body:JSON.stringify(b)})}catch(e){queue=b.concat(queue)}}
+addEventListener('pagehide',()=>{if(id){navigator.sendBeacon('/api/models/'+id+'/log',JSON.stringify(queue));navigator.sendBeacon('/api/models/'+id+'/close')}});
+const go=i=>location.href='/?id='+i,fresh=()=>$('fresh').checked?'&fresh=1':'';
+$('file').onchange=async e=>{const f=e.target.files[0];if(f)go((await j('/api/models?ask=1&name='+encodeURIComponent(f.name)+fresh(),{method:'POST',body:f})).id)};
+j('/api/demos').then(l=>l.forEach(n=>{const b=document.createElement('button');b.textContent=n.replace('.3mf','');b.onclick=async()=>go((await j('/api/models?ask=1&demo='+encodeURIComponent(n)+fresh(),{method:'POST'})).id);$('demos').appendChild(b)}));
+function choose(list){$('bar2').hidden=true;$('msg').textContent='Which model should be solved?';return new Promise(done=>list.forEach(c=>{const b=document.createElement('button'),d=document.createElement('small');b.textContent=c.label;d.textContent=c.detail;b.appendChild(d);
+ b.onclick=async()=>{log('client','picked '+c.id);$('choices').innerHTML='';$('bar2').hidden=false;await j('/api/models/'+id+'/pick?pick='+c.id,{method:'POST'});done()};$('choices').appendChild(b)}))}
+(async()=>{if(!id)return;$('home').hidden=true;$('prog').hidden=false;let s=await j('/api/models/'+id);if(s.status==='choose')await choose(s.choices);
+ do{s=await j('/api/models/'+id);$('bar2').value=s.progress;$('msg').textContent=s.status+': '+s.message;if(s.status==='queued'||s.status==='analyzing')await new Promise(r=>setTimeout(r,1000))}while(s.status==='queued'||s.status==='analyzing');
+ if(s.status!=='ready'){$('msg').textContent='Analysis failed. The details are in logs/ (solver.log and server.log).';return}
+ const rig=await j('/api/models/'+id+'/rig');$('prog').hidden=true;$('work').hidden=false;startViewer(rig)})().catch(e=>{console.error(e.stack||e);$('msg').textContent=e.message});
+
+</script></body></html>
