@@ -43,6 +43,22 @@ Sets of loose rings around one centre get no joints. Each ring is held only by i
 ## Key switches
 A 14 mm square pocket gets the switch in `assets/box_bamboo.npz`; a part with a cross socket goes on its stem. Choose "All parts together", then press and hold the cap.
 
+## Magnets
+JointLab finds round pockets made for 5x3 and 6x2 mm magnets (diameter and depth with printing clearance), including
+pockets sealed inside a part. Hex pockets and through holes are not detected. In the viewer each magnet starts with
+**pole not set** and does nothing. Say which pole faces out of the pocket and it pulls or pushes: red is north out,
+blue is south out. The pull is for posing, not a measurement of holding strength.
+
+## Part slots
+When a print needs bought parts (MX switch, 5x3 or 6x2 magnets, 608 bearing), `rig.json` gets `slots` (and `magnets`)
+and the viewer asks you to confirm or reject each. Answers are remembered for that file in `confirmed/`.
+`GET /api/models/<id>/slots` returns them; `POST` the same path with
+`{"slots": {"magnet-6x2": "confirmed"}, "magnets": {"0": "N"}}`. Saved and posted poses include both.
+
+## Keeping every copy
+Identical copies are normally solved once. For sets (chess pieces and the like) tick **Keep every copy**, pass
+`--keep-copies`, or call `analyze(..., keep_copies=True)`.
+
 ## Reference checks
     python check.py
 Put your test models in `reference_3mfs/`. Expected counts are in `references.json`; `python check.py --update` records any other model.

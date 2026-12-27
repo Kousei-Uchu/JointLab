@@ -6,15 +6,15 @@ from . import paths, runlog
 HERE=paths.PKG   # code and static files
 def configure(port=None):
     """(Re)read where to keep files and which port to use. Call before serving."""
-    global DATA,DEMO,SAVES,PORT
-    home=paths.home(); DATA=f'{home}/data'; DEMO=f'{home}/demo_3mfs'; SAVES=f'{home}/saves'
+    global DATA,DEMO,SAVES,PORT,CONFIRMED
+    home=paths.home(); DATA=f'{home}/data'; DEMO=f'{home}/demo_3mfs'; SAVES=f'{home}/saves'; CONFIRMED=f'{home}/confirmed'
     PORT=int(port if port is not None else os.environ.get('JOINTLAB_PORT',8765))
 configure()
-runs={}; solving=threading.Lock()
+runs={}; solving=threading.Lock(); confirming=threading.Lock()
 def note(i,msg):
     r=runs.get(i); runlog.write(r and r['log'],'server',msg)
 def safe(n): return re.sub(r'[^\w .()-]','_',os.path.basename(n))
-def start(name,body,source,fresh=False,choice=None,ask=False):
+def start(name,body,source,fresh=False,choice=None,ask=False,copies=False):
     i=uuid.uuid4().hex; d=f'{DATA}/{i}'; os.makedirs(d); open(f'{d}/{name}','wb').write(body)
     runs[i]=dict(status='queued',log=runlog.create(name),seen=time.time(),closing=None,name=name)
     runlog.write(runs[i]['log'],'input',f'received name={name} bytes={len(body)} source={source} re_solve={fresh} id={i}')
@@ -22,23 +22,24 @@ def start(name,body,source,fresh=False,choice=None,ask=False):
         runlog.write(runs[i]['log'],'input',f'sha256={hashlib.sha256(body).hexdigest()} python={sys.version.split()[0]}')
         for z in zipfile.ZipFile(f'{d}/{name}').infolist(): runlog.write(runs[i]['log'],'input',f'3mf entry {z.filename} {z.file_size}')
     except zipfile.BadZipFile: runlog.write(runs[i]['log'],'input','not a valid 3mf (zip) file')
-    runs[i]['fresh']=fresh
+    runs[i]['fresh']=fresh; runs[i]['copies']=copies
+    runs[i]['key']=hashlib.sha256(body).hexdigest()+('_copies' if copies else '')
     if ask and choice is None:
         try:
             from . import connect_joints as cj, pick
-            found=pick.choices(pick.scan(cj.read_package(f'{d}/{name}')))
+            found=pick.choices(pick.scan(cj.read_package(f'{d}/{name}')),copies)
             if len(found)>1:
                 runs[i].update(status='choose',choices=found); note(i,f'waiting for a choice out of {len(found)}'); return i
         except Exception: note(i,'could not list the plates: '+traceback.format_exc())   # the solve reports the real error
     go(i,choice or ''); return i
 def go(i,choice):
-    r=runs[i]; d=f'{DATA}/{i}'; r['status']='queued'; r['seen']=time.time()
+    r=runs[i]; d=f'{DATA}/{i}'; r['status']='queued'; r['seen']=time.time(); r['choice']=choice
     if r['log']: runlog.write(r['log'],'input',f"choice={choice or 'default (first plate)'}")
     threading.Thread(target=solve,args=(i,d,r['name'],open(f"{d}/{r['name']}",'rb').read(),r['fresh'],choice),daemon=True).start()
 def solve(i,d,name,body,fresh,choice=''):
     r=runs[i]
     try:
-        cache=f'{DATA}/cache/{runlog.VERSION}_{hashlib.sha256(body).hexdigest()}_{safe(choice)}'
+        cache=f'{DATA}/cache/{runlog.VERSION}_{hashlib.sha256(body).hexdigest()}_{safe(choice)}'+('_copies' if r['copies'] else '')
         with solving:
             r['status']='analyzing'; t=time.time()
             if os.path.exists(f'{cache}/rig.json') and not fresh:
@@ -46,7 +47,7 @@ def solve(i,d,name,body,fresh,choice=''):
                 runlog.write(r['log'],'solver',f'CACHE HIT {cache}: not re-solved (tick "Re-solve" for a full solver log)')
             else:
                 with open(f'{d}/progress.txt','w') as out:
-                    p=subprocess.run([sys.executable,'-u','-m','jointlab.pipeline',f'{d}/{name}',d,choice],stdout=out,stderr=subprocess.STDOUT,env={**paths.child_env(),'JOINTLAB_RUN':r['log'],'PYTHONIOENCODING':'utf-8'})
+                    p=subprocess.run([sys.executable,'-u','-m','jointlab.pipeline',f'{d}/{name}',d,choice]+(['--keep-copies'] if r['copies'] else []),stdout=out,stderr=subprocess.STDOUT,env={**paths.child_env(),'JOINTLAB_RUN':r['log'],'PYTHONIOENCODING':'utf-8'})
                 runlog.write(r['log'],'solver','process output:\n'+open(f'{d}/progress.txt',errors='replace').read())
                 if p.returncode: raise RuntimeError(f'analysis exited with code {p.returncode}')
                 os.makedirs(cache,exist_ok=True)
@@ -54,6 +55,29 @@ def solve(i,d,name,body,fresh,choice=''):
         r['status']='ready'; r['seen']=time.time(); note(i,f'ready after {time.time()-t:.1f}s')
     except Exception:
         r['status']='failed'; note(i,'FAILED '+traceback.format_exc()); finish(i)
+def confirmed_file(r): return f"{CONFIRMED}/{r['key']}_{safe(r['choice'])}.json"
+def hardware(r,rig):
+    """The rig's part slots and magnets with what the user has said about them."""
+    f=confirmed_file(r); said=json.load(open(f)) if os.path.exists(f) else {}
+    slots=[dict(s,status=said.get('slots',{}).get(s['id'],'unconfirmed')) for s in rig.get('slots',[])]
+    found=[dict(m,out=said.get('magnets',{}).get(str(m['id']))) for m in rig.get('magnets',[])]   # out: 'N', 'S', 'off' or not set
+    return dict(slots=slots,magnets=found)
+def confirm(r,rig,data):
+    said=dict(slots=data.get('slots',{}),magnets=data.get('magnets',{}))
+    if set(said['slots'])-{s['id'] for s in rig.get('slots',[])} or set(said['slots'].values())-{'confirmed','rejected','unconfirmed'}: return False
+    if set(said['magnets'])-{str(m['id']) for m in rig.get('magnets',[])} or any(v not in ('N','S','off',None) for v in said['magnets'].values()): return False
+    f=confirmed_file(r); os.makedirs(os.path.dirname(f),exist_ok=True)
+    old=json.load(open(f)) if os.path.exists(f) else {}
+    for k in said: said[k]={**old.get(k,{}),**said[k]}
+    open(f+'.tmp','w').write(json.dumps(said)); os.replace(f+'.tmp',f); return True
+def exported(r,rig):
+    """hardware(), with magnets placed on the parts as they appear in model.glb, for saved and posted poses."""
+    h=hardware(r,rig)
+    for m in h['magnets']:
+        back=np.linalg.inv(np.array(rig['assembly'][m['part']]))
+        m['pos']=np.round(back[:3,:3]@m['pos']+back[:3,3],3).tolist(); m['axis']=np.round(back[:3,:3]@m['axis'],4).tolist()
+        m['part']=rig['pieces'][m['part']]
+    return h
 def finish(i):
     r=runs.get(i)
     if r and r['log']:
@@ -88,7 +112,7 @@ class H(BaseHTTPRequestHandler):
                 if 'demo' in q: name=safe(q['demo']); body=open(f'{DEMO}/{name}','rb').read()
                 else: name=safe(q.get('name','model.3mf')); body=self.body()
                 if not name.lower().endswith('.3mf'): return self.send(400,{'error':'send a .3mf'})
-                i=start(name,body,'demo' if 'demo' in q else 'upload','fresh' in q,q.get('pick'),'ask' in q)
+                i=start(name,body,'demo' if 'demo' in q else 'upload','fresh' in q,q.get('pick'),'ask' in q,'copies' in q)
                 return self.send(202,{'id':i,'poser':f'http://127.0.0.1:{PORT}/?id={i}'})
             m=re.fullmatch(r'/api/models/([0-9a-f]{32})(?:/(\w+))?',u.path)
             if not m or m[1] not in runs: return self.send(404,{'error':'not found'})
@@ -100,6 +124,9 @@ class H(BaseHTTPRequestHandler):
                 r['seen']=time.time(); return self.send(200,{'status':r['status'],'progress':prog,'message':(text.strip().splitlines() or [r['status']])[-1][:200],**({'choices':r['choices']} if r['status']=='choose' else {})})
             if method=='GET' and what in ('rig','pose'):
                 return self.send(200,open(f'{d}/{what}.json','rb').read()) if os.path.exists(f'{d}/{what}.json') else self.send(404,{'error':'not ready'})
+            if method=='GET' and what=='slots':
+                if not os.path.exists(f'{d}/rig.json'): return self.send(404,{'error':'not ready'})
+                return self.send(200,hardware(r,json.load(open(f'{d}/rig.json'))))
             if method=='GET' and what=='saved':
                 f=f"{SAVES}/{safe(q.get('file',''))}"
                 if 'file' in q: note(i,f'load pose {f}'); return self.send(200,open(f,'rb').read())
@@ -114,11 +141,18 @@ class H(BaseHTTPRequestHandler):
             if what=='pick':
                 if r['status']!='choose' or q.get('pick') not in {c['id'] for c in r['choices']}: return self.send(400,{'error':'no such choice'})
                 go(i,q['pick']); return self.send(202,{'id':i})
+            if what=='slots':
+                if not os.path.exists(f'{d}/rig.json'): return self.send(404,{'error':'not ready'})
+                rig=json.load(open(f'{d}/rig.json'))
+                with confirming: ok=confirm(r,rig,json.loads(raw))
+                if not ok: return self.send(400,{'error':'unknown slot, magnet or value'})
+                note(i,'part slots '+raw.decode(errors='replace')); return self.send(200,hardware(r,rig))
             if what=='close': r['closing']=time.time()+10; note(i,'viewer closed'); return self.send(200,{'ok':True})
             if what in ('pose','save'):
                 rig=json.load(open(f'{d}/rig.json')); data=json.loads(raw)
                 data.update(units='mm',up='Z',model=r['name'],parts={p:(np.array(M).reshape(4,4).T@np.array(A)).tolist() for p,M,A in zip(rig['pieces'],data['matrices'],rig['assembly'])})
                 data['parts'].update({n:np.array(data['matrices'][k]).reshape(4,4).T.tolist() for n,k in rig.get('extra',[])})   # bearings are already seated in model.glb
+                if rig.get('slots'): data.update(exported(r,rig))
                 f=f'{d}/pose.json'
                 if what=='save': os.makedirs(SAVES,exist_ok=True); f=f"{SAVES}/{r['name'][:-4]}_{time.strftime('%Y-%m-%d_%H-%M-%S')}.json"; note(i,f'pose saved {f}')
                 open(f+'.tmp','w').write(json.dumps(data)); os.replace(f+'.tmp',f); return self.send(200,{'file':os.path.basename(f)})

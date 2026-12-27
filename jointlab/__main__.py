@@ -23,6 +23,7 @@ def main(argv=None):
     a.add_argument("model", help="path to .3mf")
     a.add_argument("outdir", help="output directory")
     a.add_argument("choice", nargs="?", default="", help="plate choice (optional)")
+    a.add_argument("--keep-copies", action="store_true", help="solve every copy, not one of each")
     a.add_argument("--json", action="store_true", help="print result JSON to stdout")
 
     args = p.parse_args(argv)
@@ -33,7 +34,7 @@ def main(argv=None):
     if args.cmd == "analyze":
         from jointlab import analyze
         try:
-            result = analyze(args.model, args.outdir, choice=args.choice, run_log=os.environ.get("JOINTLAB_RUN"))
+            result = analyze(args.model, args.outdir, choice=args.choice, run_log=os.environ.get("JOINTLAB_RUN"), keep_copies=args.keep_copies)
         except AnalysisError as e:
             print(e.stderr, file=sys.stderr)
             print(e, file=sys.stderr)

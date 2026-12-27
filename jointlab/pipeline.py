@@ -9,11 +9,11 @@ import numpy as np, trimesh
 from scipy import ndimage
 
 from . import solve_joints as S, connect_joints as cj, hardware, nest, mxswitch, paint, par
-from . import paths, runlog
+from . import magnets, paths, runlog
 from .errors import AnalysisError
 
 
-def analyze(model_path, out_dir, choice='', run_log=None):
+def analyze(model_path, out_dir, choice='', run_log=None, keep_copies=False):
     """Analyze a 3MF model and write rig.json/model.glb/joints.json to out_dir.
 
     Returns the rig dict. This is the importable API; CLI behavior is unchanged.
@@ -30,7 +30,7 @@ def analyze(model_path, out_dir, choice='', run_log=None):
         for z in zipfile.ZipFile(src).infolist():
             runlog.write(run_log, 'input', f'3mf entry {z.filename} {z.file_size}')
     print('splitting parts', flush=True)
-    r = subprocess.run([sys.executable, '-u', '-m', 'jointlab.analyze_to_glb', src, out, choice],
+    r = subprocess.run([sys.executable, '-u', '-m', 'jointlab.analyze_to_glb', src, out, choice] + (['--keep-copies'] if keep_copies else []),
                        capture_output=True, text=True, errors='replace', env=paths.child_env())
     logging.info('analyze_to_glb exit=%d\n%s\n%s', r.returncode, r.stdout, r.stderr)
     if r.returncode:
@@ -198,6 +198,23 @@ def analyze(model_path, out_dir, choice='', run_log=None):
         SW['springBase'] = float(SW['origin'][2] - 4.72 - o[2])
     result = dict(SW=SW, palette=painted.palette if painted else [], name=os.path.basename(src), note=' · '.join(warn), o=np.round(o, 3).tolist(), parts=parts, C=C, leaves=[0],
                   pieces=[f'p{i}' for i in ids] + [f'hwpart{n}' for n in range(len(ms) - printed)], extra=extra, N=N, assembly=[assembly[k].tolist() for k in range(len(ms))])
+    # Bought parts the print needs. Only added to the rig when there are some.
+    found = []; plugs = {sw['base'], *sw['follow']} if sw and sw['plugged'] else set()   # peg holes there are not magnet pockets
+    for k in range(printed):
+        if k in plugs: continue
+        try: found += [dict(m, part=k) for m in magnets.find(ms[k])]
+        except Exception: logging.exception('magnet pockets on part %d', k); warn.append(f'part {k}: could not be checked for magnet pockets')
+    slots = [dict(id='switch', name='MX style key switch', quantity=1)] if sw else []
+    for size in magnets.SIZES:
+        n = sum(m['size'] == size for m in found)
+        if n: slots.append(dict(id=f'magnet-{size}', name=f'{size} magnet', quantity=n))
+    n = sum(bool(c.get('spin')) for c in C)
+    if n: slots.append(dict(id='bearing-608', name='608 ball bearing', quantity=n))
+    if found:
+        result['magnets'] = [dict(m, id=i) for i, m in enumerate(found)]
+        for m in found: logging.info('magnet pocket: %s', json.dumps(m))
+    if slots: result['slots'] = slots
+    result['note'] = ' · '.join(warn)
     json.dump(result, open(f'{out}/rig.json', 'w'))
     print('done')
     return result
@@ -205,13 +222,14 @@ def analyze(model_path, out_dir, choice='', run_log=None):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    keep = '--keep-copies' in argv; argv = [a for a in argv if a != '--keep-copies']
     if len(argv) < 2:
-        print('usage: python analyze.py model.3mf outdir [choice]', file=sys.stderr)
+        print('usage: python analyze.py model.3mf outdir [choice] [--keep-copies]', file=sys.stderr)
         raise SystemExit(2)
     src, out = argv[0], argv[1]
     choice = argv[2] if len(argv) > 2 else ''
     run_log = os.environ.get('JOINTLAB_RUN')
-    return analyze(src, out, choice, run_log=run_log)
+    return analyze(src, out, choice, run_log=run_log, keep_copies=keep)
 
 
 if __name__ == '__main__':

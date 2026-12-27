@@ -44,7 +44,7 @@ def _unique(items):
     for i in items: out.setdefault(i['key'],[]).append(i)
     return list(out.values())
 
-def choices(found):
+def choices(found,keep=False):
     """What the picker shows: every distinct object, plates holding several, and everything together."""
     items=found['items']; uniq=_unique(items); out=[]
     size=lambda s:' x '.join(f'{v:g}' for v in s)+' mm'
@@ -59,6 +59,8 @@ def choices(found):
         out.append(dict(id=f'p{n}',label=f"Plate {n} {found['plates'][n]}".strip()+': all together',detail=f'{len(g)} different objects'))
     if len(uniq)>1 and frozenset(g[0]['key'] for g in uniq) not in seen:
         out.append(dict(id='all',label='All parts together',detail=f'{len(uniq)} different objects, for parts that fit each other across plates'))
+    if keep and len(items)>len(uniq) and not any(c['id']=='all' for c in out):
+        out.append(dict(id='all',label='Every copy in the file',detail=f'{len(items)} objects'))
     return out
 
 def resolve(found,pick=''):

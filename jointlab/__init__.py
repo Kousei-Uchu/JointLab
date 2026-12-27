@@ -16,13 +16,16 @@ from .runlog import VERSION as __version__
 __all__ = ["analyze", "serve", "create_server", "AnalysisError", "__version__"]
 
 
-def analyze(model_path: str, out_dir: str, choice: str = "", run_log: str | None = None) -> dict:
+def analyze(model_path: str, out_dir: str, choice: str = "", run_log: str | None = None,
+            keep_copies: bool = False) -> dict:
     """Analyze a 3MF model and write rig.json/model.glb/joints.json to out_dir.
 
     Writes only to out_dir (and run_log, if given). Returns the rig dict.
+    Identical copies are solved once unless keep_copies is set.
+    When the print needs bought parts, the dict has "slots" (and "magnets").
     """
     from .pipeline import analyze as _analyze
-    return _analyze(model_path, out_dir, choice=choice, run_log=run_log)
+    return _analyze(model_path, out_dir, choice=choice, run_log=run_log, keep_copies=keep_copies)
 
 
 def _server(port, home):

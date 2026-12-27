@@ -19,9 +19,10 @@ found = picker.scan(files)
 chosen = picker.resolve(found, choice)
 files = picker.keep(files, found, chosen)
 loaded = cj.load_plate_objects(files)
-objs = cj.dedupe_plate_objects(files, loaded)
+keep_copies = '--keep-copies' in sys.argv
+objs = loaded if keep_copies else cj.dedupe_plate_objects(files, loaded)
 # Copies are normally one model, but three different plants need three pots.
-pots = [o for o in objs if hardware.pot_seat(o['world'])]
+pots = [] if keep_copies else [o for o in objs if hardware.pot_seat(o['world'])]
 if pots:
     pegs = sum(1 for o in objs if not any(o is p for p in pots) and hardware.peg(o['world']))
     for p in pots:
