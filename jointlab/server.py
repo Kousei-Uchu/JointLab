@@ -2,12 +2,12 @@
 import os,sys,signal,zipfile,json,re,uuid,time,shutil,hashlib,threading,traceback,subprocess,atexit,numpy as np
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlparse,parse_qs
-from . import paths, runlog
+from . import paths, runlog, scene
 HERE=paths.PKG   # code and static files
 def configure(port=None):
     """(Re)read where to keep files and which port to use. Call before serving."""
-    global DATA,DEMO,SAVES,PORT,CONFIRMED
-    home=paths.home(); DATA=f'{home}/data'; DEMO=f'{home}/demo_3mfs'; SAVES=f'{home}/saves'; CONFIRMED=f'{home}/confirmed'
+    global DATA,DEMO,SAVES,SCENES,PORT,CONFIRMED
+    home=paths.home(); DATA=f'{home}/data'; DEMO=f'{home}/demo_3mfs'; SAVES=f'{home}/saves'; SCENES=f'{home}/scenes'; CONFIRMED=f'{home}/confirmed'
     PORT=int(port if port is not None else os.environ.get('JOINTLAB_PORT',8765))
 configure()
 runs={}; solving=threading.Lock(); confirming=threading.Lock()
@@ -148,11 +148,13 @@ class H(BaseHTTPRequestHandler):
                 if not ok: return self.send(400,{'error':'unknown slot, magnet or value'})
                 note(i,'part slots '+raw.decode(errors='replace')); return self.send(200,hardware(r,rig))
             if what=='close': r['closing']=time.time()+10; note(i,'viewer closed'); return self.send(200,{'ok':True})
-            if what in ('pose','save'):
+            if what in ('pose','save','scene'):
                 rig=json.load(open(f'{d}/rig.json')); data=json.loads(raw)
                 data.update(units='mm',up='Z',model=r['name'],parts={p:(np.array(M).reshape(4,4).T@np.array(A)).tolist() for p,M,A in zip(rig['pieces'],data['matrices'],rig['assembly'])})
                 data['parts'].update({n:np.array(data['matrices'][k]).reshape(4,4).T.tolist() for n,k in rig.get('extra',[])})   # bearings are already seated in model.glb
                 if rig.get('slots'): data.update(exported(r,rig))
+                if what=='scene':
+                    name=scene.write(SCENES,r['name'],f'{d}/model.glb',data,data['studio']); note(i,f'scene exported {name}'); return self.send(200,{'folder':name})
                 f=f'{d}/pose.json'
                 if what=='save': os.makedirs(SAVES,exist_ok=True); f=f"{SAVES}/{r['name'][:-4]}_{time.strftime('%Y-%m-%d_%H-%M-%S')}.json"; note(i,f'pose saved {f}')
                 open(f+'.tmp','w').write(json.dumps(data)); os.replace(f+'.tmp',f); return self.send(200,{'file':os.path.basename(f)})

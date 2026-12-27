@@ -17,6 +17,7 @@ zip -r "$TARGET" . \
   -x '*/.git/*' '.git/*' \
   -x '*/.venv/*' '.venv/*' '*/venv/*' 'venv/*' \
   -x '*/logs/*' 'logs/*' \
+  -x 'scenes/*' \
   -x '*.zip' '*.bak' '*.old' '*.orig' '*.before-*' '*.pyc' '*.DS_Store' \
   >/dev/null
 

@@ -15,3 +15,4 @@ demo_3mfs/
 build/
 dist/
 *.egg-info/
+scenes/

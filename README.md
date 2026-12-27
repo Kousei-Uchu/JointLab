@@ -88,3 +88,5 @@ Change either with `JOINTLAB_HOME`, `serve(home=...)` or `jointlab serve --home`
 
 ## Studio
 **Studio** adds up to four lights and a camera with a live preview. They are kept with **Save pose**.
+
+**Export scene** writes what Forge needs; see [docs/scene-format.md](docs/scene-format.md).

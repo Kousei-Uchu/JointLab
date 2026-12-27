@@ -570,6 +570,7 @@ async function startViewer(rig){if(rig.slots)hw=await j('/api/models/'+id+'/slot
  button('Load last save',async()=>{const l=await j('/api/models/'+id+'/saved');if(!l.length){$('note').textContent='No saves for this model yet';return}
   const d=await j('/api/models/'+id+'/saved?file='+encodeURIComponent(l[l.length-1]));[...grabs].forEach(drop);setScale(d.scale||1);d.state.forEach((s,i)=>{const b=sim.bodies[i];b.x.fromArray(s.p);b.px.copy(b.x);b.q.fromArray(s.q);b.fix=s.fix;meshes[i].material.emissive.setHex(s.fix?0x3366aa:0)});sim.joints.forEach(k=>k.rest=bend(k));Studio.restore(d.studio);log('viewer','loaded save '+l[l.length-1])});
  Studio.attach();
+ button('Export scene',async()=>{const r=await j('/api/models/'+id+'/scene',{method:'POST',body:JSON.stringify({matrices:matrices(),scale,studio:Studio.world()})});$('note').textContent='Exported scenes/'+r.folder;log('viewer','exported '+r.folder)});
  button('Open another',()=>location.href='/');
  el.addEventListener('pointerup',()=>log('viewer','camera az='+az.toFixed(2)+' elev='+elev.toFixed(2)+' dist='+dist.toFixed(0)));addEventListener('wheel',e=>log('viewer','wheel '+e.deltaY+' holding='+!!dragging()),{passive:true});
  addEventListener('resize',()=>log('viewer','resize '+el.clientWidth+'x'+el.clientHeight));

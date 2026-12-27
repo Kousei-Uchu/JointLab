@@ -42,6 +42,9 @@ const Studio=(()=>{
    button('Studio',b=>{on=!on;b.className=on?'on':'';panel.hidden=!on;apply();draw();log('viewer','studio '+on)})},
   state:()=>st,
   restore(s){if(!s)return;st=JSON.parse(JSON.stringify(s));sel=0;apply();draw()},
+  world(){root.updateMatrixWorld(true);const w=p=>arr(toWorld(v3(p)));
+   return{ambient:st.ambient,camera:{position_mm:w(st.camera.position),target_mm:w(st.camera.target),focal_length_mm:st.camera.focal,sensor_mm:[36,24]},
+    lights:st.lights.map(l=>({type:'spot',position_mm:w(arr(at(l))),target_mm:w(arr(centre0)),brightness:l.power,softness:l.soft,color:l.color}))}},
   // the studio camera's picture, in the upper right corner
   preview(){if(!on||R.xr.isPresenting)return;
    view.position.copy(toWorld(v3(st.camera.position)));view.lookAt(toWorld(v3(st.camera.target)));

@@ -8,7 +8,7 @@ $root = $PSScriptRoot
 $target = Join-Path $root ('{0}_{1}.zip' -f (Split-Path $root -Leaf), (Get-Date -Format 'yyyy-MM-dd_HHmmss'))
 
 # -like patterns, matched against a single folder or file name (case does not matter)
-$skipFolders = 'data', '*3mf*', '*backup*', '__pycache__', '.git', '.venv', 'venv', 'logs'
+$skipFolders = 'data', 'scenes', '*3mf*', '*backup*', '__pycache__', '.git', '.venv', 'venv', 'logs'
 $skipFiles = '*.zip', '*.bak', '*.old', '*.orig', '*.before-*', '*backup*', '*.pyc'
 
 function Test-Skip([string]$name, [string[]]$patterns) {
