@@ -59,3 +59,13 @@ follows your fingertip; pinch on the desk to place the model. Leave with the hea
 Close the desktop tab first, so two pages don't post poses.
 
 Pinch to grab, both hands work. The panel over your left wrist has Pin, Freeze, Reset, Save pose, Move model and Exit; press it with a right-hand pinch.
+
+## Using it as a module
+    pip install /path/to/JointLab
+
+    from jointlab import analyze, AnalysisError
+    result = analyze("model.3mf", "out_dir", choice="all")   # writes rig.json, model.glb, joints.json
+
+`jointlab serve` and `jointlab analyze` work from any folder once installed.
+From a source folder, data, logs and saves stay in that folder. An installed copy uses `~/.jointlab`.
+Change either with `JOINTLAB_HOME`, `serve(home=...)` or `jointlab serve --home`. Demo models go in `demo_3mfs/` there.

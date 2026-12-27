@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jointlab"
+description = "3MF joint analysis and viewer"
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["version", "dependencies"]
+
+[project.scripts]
+jointlab = "jointlab.__main__:main"
+
+[tool.setuptools]
+packages = ["jointlab"]
+
+[tool.setuptools.dynamic]
+version = { file = "jointlab/VERSION" }
+dependencies = { file = "requirements.txt" }
+
+[tool.setuptools.package-data]
+jointlab = ["VERSION", "static/*", "assets/*"]

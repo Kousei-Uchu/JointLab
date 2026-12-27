@@ -12,3 +12,6 @@ demo_3mfs/
 .env.*
 *.pem
 *.key
+build/
+dist/
+*.egg-info/

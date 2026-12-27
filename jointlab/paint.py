@@ -6,7 +6,7 @@ result is transformed afterwards, so mirrored parts come out right too.
 """
 import json, numpy as np, xml.etree.ElementTree as ET
 from scipy.spatial import cKDTree
-import connect_joints as cj
+from . import connect_joints as cj
 from functools import cached_property
 from rtree import index as rindex
 TOL = 0.005   # mm: the same triangle after a trip through float32 and model.glb

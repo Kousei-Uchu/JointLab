@@ -3,7 +3,7 @@ import json,sys,glob,os,numpy as np,trimesh
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation as Rot
 from scipy.optimize import minimize
-from load import load,match
+from .load import load,match
 import manifold3d as mf
 
 def solid(m):

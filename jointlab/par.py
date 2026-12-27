@@ -1,17 +1,19 @@
 """Run the slow, independent parts of joint detection on every CPU core: one job per part, then one per joint."""
 import os, sys, logging, multiprocessing as mp, numpy as np
-import connect_joints as cj, solve_joints as S, runlog
+from . import connect_joints as cj, solve_joints as S, runlog
 
 def pmap(fn, jobs):
     """Results in order, as they finish. JOINTLAB_WORKERS=1 runs everything in this process."""
     n = min(len(jobs), int(os.environ.get('JOINTLAB_WORKERS') or 0) or min(os.cpu_count() or 1, 12))
     if n < 2:
         yield from map(fn, jobs); return
-    main = sys.modules['__main__']; script = main.__dict__.pop('__file__', None)   # or each worker would re-run analyze.py
+    main = sys.modules['__main__']; script = main.__dict__.pop('__file__', None)   # or each worker would re-run the main script
+    spec = main.__dict__.get('__spec__'); main.__spec__ = None                     # same, when it was started with -m
     os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
     try: pool = mp.get_context('spawn').Pool(n, _start, (logging.getLogger().isEnabledFor(logging.DEBUG),))
     finally:
         if script: main.__file__ = script
+        main.__spec__ = spec
     with pool: yield from pool.imap(fn, jobs)
 
 _records, _worker = [], False

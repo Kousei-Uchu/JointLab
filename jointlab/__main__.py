@@ -6,6 +6,8 @@ import json
 import os
 import sys
 
+from .errors import AnalysisError
+
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -15,6 +17,7 @@ def main(argv=None):
     s = sub.add_parser("serve", help="start the local web UI (same as server.py)")
     s.add_argument("--port", type=int, default=None)
     s.add_argument("--no-browser", action="store_true")
+    s.add_argument("--home", default=None, help="folder for data, logs and saves")
 
     a = sub.add_parser("analyze", help="analyze a 3MF (same as analyze.py)")
     a.add_argument("model", help="path to .3mf")
@@ -25,11 +28,16 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.cmd == "serve":
         from jointlab import serve
-        serve(open_browser=not args.no_browser, port=args.port)
+        serve(open_browser=not args.no_browser, port=args.port, home=args.home)
         return 0
     if args.cmd == "analyze":
         from jointlab import analyze
-        result = analyze(args.model, args.outdir, choice=args.choice, run_log=os.environ.get("JOINTLAB_RUN"))
+        try:
+            result = analyze(args.model, args.outdir, choice=args.choice, run_log=os.environ.get("JOINTLAB_RUN"))
+        except AnalysisError as e:
+            print(e.stderr, file=sys.stderr)
+            print(e, file=sys.stderr)
+            return 1
         if args.json:
             print(json.dumps(result))
         return 0

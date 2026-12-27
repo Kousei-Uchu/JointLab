@@ -1,2 +1,4 @@
-from server import serve
-serve(open_browser=True)
+from jointlab.server import serve
+
+if __name__ == '__main__':
+    serve(open_browser=True)

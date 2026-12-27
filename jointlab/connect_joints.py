@@ -2,7 +2,7 @@
 
 Use as a module:
 
-    from connect_joints import connect_joints
+    from jointlab.connect_joints import connect_joints
 
     # Analyse only (nothing written) - returns the result dict
     info = connect_joints("dog.3mf", plate=1, include_pivot=True)

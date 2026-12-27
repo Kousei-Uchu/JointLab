@@ -1,7 +1,7 @@
 """Which plates and objects a 3MF holds, and which of them to solve.
 A choice id is 'o<object id>' (one object), 'p<plate>' (one of each on that plate) or 'all' (one of each in the file)."""
 import re,xml.etree.ElementTree as ET,numpy as np
-import connect_joints as cj
+from . import connect_joints as cj
 
 def scan(files):
     """{'items':[{id,name,plate,size,key}], 'plates':{number:name}} for every build item, reading each mesh once."""

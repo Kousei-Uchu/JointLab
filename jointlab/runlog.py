@@ -1,9 +1,11 @@
 """logs/<version>/<timestamp>_<3mf>/ with six logs; zipped and removed when the run is finished."""
 import os,re,shutil,threading,time,json,logging
-HERE=os.path.dirname(os.path.abspath(__file__)); VERSION=open(f'{HERE}/VERSION').read().strip()
-ROOT=f'{HERE}/logs/{VERSION}'; STREAMS=('input','solver','pose','viewer','client','server'); LOCK=threading.RLock()
+from . import paths
+VERSION=open(f'{paths.PKG}/VERSION').read().strip()
+def root(): return f'{paths.home()}/logs/{VERSION}'
+STREAMS=('input','solver','pose','viewer','client','server'); LOCK=threading.RLock()
 def create(name):
-    base=f"{ROOT}/{time.strftime('%Y-%m-%d_%H-%M-%S')}_{re.sub(r'[^A-Za-z0-9._-]','_',os.path.splitext(name)[0])}"; d=base; n=1
+    base=f"{root()}/{time.strftime('%Y-%m-%d_%H-%M-%S')}_{re.sub(r'[^A-Za-z0-9._-]','_',os.path.splitext(name)[0])}"; d=base; n=1
     while os.path.exists(d) or os.path.exists(d+'.zip'): n+=1; d=f'{base}_{n}'
     os.makedirs(d)
     for s in STREAMS: write(d,s,f'{s} log opened (version {VERSION})')
@@ -20,6 +22,7 @@ def finish(d):
         shutil.rmtree(d)
 def sweep():
     """Compress folders left behind by a crash."""
+    ROOT=root()
     if os.path.isdir(ROOT):
         for n in os.listdir(ROOT):
             if os.path.isdir(f'{ROOT}/{n}'): finish(f'{ROOT}/{n}')

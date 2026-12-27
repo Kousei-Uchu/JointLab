@@ -1,14 +1,13 @@
 import sys, os, json, numpy as np
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import connect_joints as cj
+from . import connect_joints as cj
 import trimesh
-import fuse
-import classify
-import nest
-import hardware
+from . import fuse
+from . import classify
+from . import nest
+from . import hardware
 import manifold3d
-import pick as picker
-import par
+from . import pick as picker
+from . import par
 from scipy.spatial import cKDTree
 
 path = sys.argv[1]
