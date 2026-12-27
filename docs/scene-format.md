@@ -18,4 +18,4 @@ For the importer:
 - The GLB's numbers are already Z-up. glTF importers such as Blender's assume Y-up and rotate on import, so undo
   that before applying `matrix`.
 - `brightness`, `softness` and `ambient` have no physical unit. Forge chooses the watts and light size.
-- The GLB carries no paint colours in this version.
+- A painted print has its colours as vertex colours (linear, as glTF requires). Unpainted prints have none.

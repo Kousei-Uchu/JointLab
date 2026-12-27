@@ -154,7 +154,7 @@ class H(BaseHTTPRequestHandler):
                 data['parts'].update({n:np.array(data['matrices'][k]).reshape(4,4).T.tolist() for n,k in rig.get('extra',[])})   # bearings are already seated in model.glb
                 if rig.get('slots'): data.update(exported(r,rig))
                 if what=='scene':
-                    name=scene.write(SCENES,r['name'],f'{d}/model.glb',data,data['studio']); note(i,f'scene exported {name}'); return self.send(200,{'folder':name})
+                    name=scene.write(SCENES,r['name'],f'{d}/model.glb',data,data['studio'],f"{d}/{r['name']}"); note(i,f'scene exported {name}'); return self.send(200,{'folder':name})
                 f=f'{d}/pose.json'
                 if what=='save': os.makedirs(SAVES,exist_ok=True); f=f"{SAVES}/{r['name'][:-4]}_{time.strftime('%Y-%m-%d_%H-%M-%S')}.json"; note(i,f'pose saved {f}')
                 open(f+'.tmp','w').write(json.dumps(data)); os.replace(f+'.tmp',f); return self.send(200,{'file':os.path.basename(f)})
