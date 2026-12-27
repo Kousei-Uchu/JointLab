@@ -32,6 +32,11 @@ if pots:
         pots += copies[:extra]
 all_entries = cj._auto_entries(objs)
 
+def real(x):
+    """A part rather than a stray shell: detailed enough, or a closed solid of printable size."""
+    return len(x.faces) >= 50 or bool(x.is_watertight and min(x.extents) >= 1 and abs(x.volume) >= 20)
+
+
 meshes = []
 all_pieces = []
 piece_index = 0
@@ -42,7 +47,7 @@ for e in all_entries:
     try:
         pieces = list(e["world"].split(only_watertight=False))
         # shells touching face to face print as one part (e.g. the Infinity Cube links)
-        pieces = [x for x in pieces if len(x.faces) >= 50]
+        pieces = [x for x in pieces if real(x)]
         pieces = classify.fold_voids(pieces)
         pieces, hinges = classify.pinned_rings(pieces)
         nested = set() if hinges else {k for c in nest.find(pieces) for k in c['parts']}   # pinned rings are not loose
@@ -53,7 +58,7 @@ for e in all_entries:
     for h in hinges:
         pinned.append((pieces[h['a']], pieces[h['b']], h))
     for pi, piece in enumerate(pieces):
-        if len(piece.faces) < 50:
+        if not real(piece):
             continue
         name = f"p{piece_index}"
         bb0, bb1 = piece.bounds
@@ -287,6 +292,8 @@ if len(all_pieces) >= 8:
 # detect ball/socket using Forge's real detector
 features = []
 piece_features = {p['idx']: [] for p in all_pieces}
+if not all_pieces:
+    sys.exit('no printable parts found: every shape is under 1 mm or is an open fragment')
 ringed = {p['idx'] for p in all_pieces if any(p['mesh'] is m for m in loose)}
 # the hub may have gained a handle when fused, which makes it a new mesh: look again at what is left
 ringed |= {all_pieces[k]['idx'] for c in (nest.find([p['mesh'] for p in all_pieces]) if loose else []) for k in c['parts']}
