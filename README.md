@@ -85,3 +85,6 @@ Pinch to grab, both hands work. The panel over your left wrist has Pin, Freeze, 
 `jointlab serve` and `jointlab analyze` work from any folder once installed.
 From a source folder, data, logs and saves stay in that folder. An installed copy uses `~/.jointlab`.
 Change either with `JOINTLAB_HOME`, `serve(home=...)` or `jointlab serve --home`. Demo models go in `demo_3mfs/` there.
+
+## Studio
+**Studio** adds up to four lights and a camera with a live preview. They are kept with **Save pose**.
