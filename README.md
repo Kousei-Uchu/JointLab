@@ -1,4 +1,10 @@
 # JointLab engine
+
+macOS / Linux:
+    python3 -m pip install -r requirements.txt
+    python3 server.py
+
+Windows (PowerShell):
     pip install -r requirements.txt
     python server.py
 
