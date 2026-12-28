@@ -5,8 +5,8 @@ from . import connect_joints as cj, paint
 
 
 def painted_glb(source_3mf, glb_path, out_path):
-    """Write the model with its painted colours as vertex colours. False when the file has no paint."""
-    painted = paint.load(cj.read_package(source_3mf))
+    """Write the model with filament and paint colours as vertex colours. False when the file names no filaments."""
+    painted = paint.load(cj.read_package(source_3mf), painted_only=False)
     if not painted:
         return False
     rgb = np.array([[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in painted.palette]) / 255

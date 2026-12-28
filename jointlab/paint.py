@@ -66,9 +66,9 @@ class Source:
         lo, hi = self.tris.min(1) - TOL, self.tris.max(1) + TOL
         return rindex.Index(((i, (*lo[i], *hi[i]), None) for i in range(len(lo))), properties=p)
 
-def load(files):
-    """Source, or None when the file has no paint (or no filament colours to show it with)."""
-    if not any(n.endswith('.model') and b'paint_color' in b for n, b in files.items()): return None
+def load(files, painted_only=True):
+    """Source, or None when the file has no filament colours, or (unless painted_only is False) no paint."""
+    if painted_only and not any(n.endswith('.model') and b'paint_color' in b for n, b in files.items()): return None
     try: palette = [c[:7] for c in json.loads(files['Metadata/project_settings.config'])['filament_colour']]
     except (KeyError, ValueError, TypeError): return None
     if not palette: return None
