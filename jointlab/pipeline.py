@@ -11,6 +11,7 @@ from scipy import ndimage
 from . import solve_joints as S, connect_joints as cj, hardware, nest, mxswitch, paint, par
 from . import magnets, paths, runlog
 from . import assembly as assembly_view
+from . import pick
 from .errors import AnalysisError
 
 
@@ -93,6 +94,14 @@ def analyze(model_path, out_dir, choice='', run_log=None, keep_copies=False):
                 if y not in seen: seen.add(y); todo.append(y)
         return seen
 
+    shallow = []
+    # A ball that is not sitting in its socket is only a guess. It has to be more than half a sphere to stay in one
+    # (a hemisphere has coverage 0.08), so that a dimpled surface does not get parts joined up.
+    for j in info['joints']:
+        if j.get('kind') != 'ball_socket' or 'center_b' not in j or np.linalg.norm(np.subtract(j['center'], j['center_b'])) <= 2: continue
+        if j.get('ball_coverage', 1) < .12: shallow.append(j)
+    info['joints'] = [j for j in info['joints'] if j not in shallow]
+    links = [(at[j['piece']], at[j['piece_b']]) for j in info['joints']]
     for j in info['joints']:     # unassembled ball/socket: features far apart -> seat the outer side (fewer parts beyond the joint) with everything on it
         if j.get('kind') == 'ball_socket' and 'center_b' in j and gap(at[j['piece']], at[j['piece_b']]) > 2:
             a, b = at[j['piece']], at[j['piece_b']]; fa, fb = j['kind_a'], j['kind_b']
@@ -115,6 +124,7 @@ def analyze(model_path, out_dir, choice='', run_log=None, keep_copies=False):
             loose[frozenset((a, b))] = (a, b, big)
             logging.info('seating: moved parts %s (joint on part %d) onto part %d', sorted(group), b, a)
             warn.append(f'assembled part {b} onto part {a}' + (f' with parts {sorted(group - {b})}' if len(group) > 1 else '') + ': check which way it faces')
+    if shallow: warn.append(f'{len(shallow)} rounded bumps looked like ball joints but are too shallow to hold: left out')
     pairs = {frozenset((at[j['piece']], at[j['piece_b']])) for j in info['joints']}
     exact = {frozenset((at[j['piece']], at[j['piece_b']])): j for j in info['joints'] if j['kind'] == 'pinned_hinge'}
     C = []; jobs = []
@@ -168,6 +178,8 @@ def analyze(model_path, out_dir, choice='', run_log=None, keep_copies=False):
     o = np.mean([m.bounds.mean(0) for m in ms], 0); parts = []
     def package():   # the file as it was solved: paint is matched by position
         files = cj.read_package(src)
+        found = pick.scan(files)   # only what was chosen: reading the paint of every plate can run out of memory
+        files = pick.keep(files, found, pick.resolve(found, choice))
         return assembly_view.place(files) if choice == 'asm' else files
 
     try: painted = paint.load(package())

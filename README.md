@@ -38,7 +38,7 @@ The **Scale** slider (0.25x to 8x) enlarges the whole model; in AR use **Bigger*
 Ball joints stop dead at their limits, and a diagonal swing is limited the same as a straight one.
 
 ## Assembly View
-If the parts were put together in Bambu Studio or Orca Slicer's Assembly View and the project saved, the plate picker offers **As assembled in Assembly View** (`pick=asm`). It takes every copy, across all plates, where you put it. The choice is only shown when the assembly differs from the plate layout. Tested with made-up files that follow Bambu Studio's format, not yet with a slicer's own file.
+If the parts were put together in Bambu Studio or Orca Slicer's Assembly View and the project saved, the plate picker offers **As assembled in Assembly View** (`pick=asm`). It takes every copy, across all plates, where you put it. The choice is only shown when the assembly differs from the plate layout. It is also hidden when the parts are too far apart there to be one assembly. Ball joints that are not already seated are ignored when the ball is no more than about half a sphere, as dimpled surfaces produce those. Tested with made-up files that follow Bambu Studio's format, not yet with a slicer's own file.
 
 ## Nested rings
 Sets of loose rings around one centre get no joints. Each ring is held only by its neighbours' walls.

@@ -36,7 +36,16 @@ def scan(files):
         name=re.sub(r'\.(stl|3mf|obj|step)(?=$|[ _(])','',names.get(oid) or f'object {oid}',flags=re.I)
         items.append(dict(id=oid,name=name,plate=where.get(oid,1),size=np.round(np.ptp(V,axis=0),1).tolist(),key=key))
     for i in items: plates.setdefault(i['plate'],'')
-    return dict(items=items,plates=plates,assembled=assembly.arranged(files))
+    return dict(items=items,plates=plates,assembled=_believable(files,items))
+
+def _believable(files,items):
+    """The Assembly View ids, unless the objects are too far apart there to be one assembly. A slicer can keep
+    far-off positions for parts that were never put together. Parts joined end to end span at most their lengths added up."""
+    ids=assembly.arranged(files)
+    if not ids: return ids
+    at=[T[:3,3] for (oid,_),T in assembly.read(files)[0].items() if oid in ids]
+    reach=sum(max(i['size']) for i in items if i['id'] in ids)
+    return ids if np.ptp(at,axis=0).max()<=reach else []
 
 def trimesh_points(v,T): return np.asarray(v)@T[:3,:3].T+T[:3,3]
 

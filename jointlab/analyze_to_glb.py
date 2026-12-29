@@ -752,6 +752,8 @@ for con in connections:
     if fb:
         jrec['kind_b'] = fb['kind']
         jrec['radius_b'] = fb.get('radius')
+    for f in (fa, fb):
+        if f and f['kind'] == 'ball': jrec['ball_coverage'] = f['coverage']   # share of a sphere: a hemisphere is 0.08
     h = exact.get(tuple(sorted((a, b))))
     if h:
         jrec.update(kind='pinned_hinge', pivot=h['pivot'], axis=h['axis'], lim=h['lim'], motion='hinge_1dof')
