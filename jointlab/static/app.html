@@ -457,7 +457,7 @@ async function enterAR(){const session=await navigator.xr.requestSession('immers
  catch(e){session.end();throw e}}
 // Menu: real buttons standing beside the model. Push them with a fingertip; pinch the top bar to move the menu.
 const NAMES=['Pin','Freeze','Reset','Save pose','Move model','Exit','Touch on/off','Bigger','Smaller','Studio'],panel3=new THREE.Group();
-let studioPage=false;const names=()=>studioPage?Studio.NAMES:NAMES;
+let studioPage=false;const names=()=>studioPage?Studio.NAMES:variantSelect&&variantSelect.isConnected?[...NAMES,'Colours']:NAMES;
 function menuKey(w,h,x,y){const c=document.createElement('canvas');c.width=w*5000;c.height=h*5000;const tex=new THREE.CanvasTexture(c),side=new THREE.MeshBasicMaterial({color:0x20252d}),
   m=new THREE.Mesh(new THREE.BoxGeometry(w,h,.012),[side,side,side,side,new THREE.MeshBasicMaterial({map:tex}),side]);m.position.set(x,y,0);panel3.add(m);
  m.label=(t,bg)=>{tex.encoding=R.outputEncoding;m.material[4].needsUpdate=true;const g=c.getContext('2d');g.fillStyle=bg||'#3a414c';g.fillRect(0,0,c.width,c.height);g.fillStyle='#fff';g.font='30px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(t,c.width/2,c.height/2);tex.needsUpdate=true};return m}
@@ -473,6 +473,7 @@ function panelPinch(H,p){if(!panel3.visible)return false;const l=panel3.worldToL
  if(l.y>.055)H.drag=panel3.position.clone().sub(p);return true}
 function press(n){log('viewer','AR button '+n);
  if(studioPage){if(n==='Back'||n==='Lights off'){if(n==='Lights off')Studio.close();studioPage=false;drawPanel()}else drawPanel(Studio.press(n,V([0,0,0]).setFromMatrixPosition(cam.matrixWorld)))}
+ else if(n==='Colours'){const v=variantSelect;v.selectedIndex=(v.selectedIndex+1)%v.options.length;v.onchange();drawPanel(v.options[v.selectedIndex].text)}
  else if(n==='Studio'){Studio.open();studioPage=true;drawPanel('pinch a light or the camera')}
  else if(n==='Pin'){xr.pinning=!xr.pinning;drawPanel(xr.pinning?'releases now pin':'')}
  else if(n==='Freeze'){const b=sim.bodies[xr.last];if(b){b.fix=!b.fix;b.px.copy(b.x);glow(xr.last,0);drawPanel(b.fix?'last part frozen':'unfrozen')}else drawPanel('grab a part first')}
