@@ -599,4 +599,4 @@ function choose(list){$('bar2').hidden=true;$('msg').textContent='Which model sh
  if(s.status!=='ready'){$('msg').textContent='Analysis failed. The details are in logs/ (solver.log and server.log).';return}
  const rig=await j('/api/models/'+id+'/rig');$('prog').hidden=true;$('work').hidden=false;await startViewer(rig)})().catch(e=>{console.error(e.stack||e);$('msg').textContent=e.message});
 
-</script><script src="/live.js"></script></body></html>
+</script><script src="/live.js"></script><script src="/switch.js"></script></body></html>

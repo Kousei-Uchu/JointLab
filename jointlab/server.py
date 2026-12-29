@@ -5,6 +5,7 @@ from urllib.parse import urlparse,parse_qs
 from . import paths, runlog, scene
 HERE=paths.PKG   # code and static files
 LIVE={'seq':0,'data':None}   # the pose being worked on, for preview windows
+CURRENT=dict(seq=0,id=None)   # the model Forge last asked every viewer to show
 def configure(port=None):
     """(Re)read where to keep files and which port to use. Call before serving."""
     global DATA,DEMO,SAVES,SCENES,PORT,CONFIRMED
@@ -104,10 +105,11 @@ class H(BaseHTTPRequestHandler):
             if host not in ('127.0.0.1','localhost'): return self.send(403,{'error':'local only'})
             if method=='GET' and u.path in ('/','/three.js'):
                 return self.send(200,open(f'{HERE}/static/'+('app.html' if u.path=='/' else 'three.min.js'),'rb').read(),'text/html; charset=utf-8' if u.path=='/' else 'text/javascript')
-            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js','/studio.js','/live.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
+            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js','/studio.js','/live.js','/switch.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
             if method=='GET' and u.path=='/gizmo.js': return self.send(200,open(f'{HERE}/static/TransformControls.js','rb').read(),'text/javascript')
             if method=='GET' and u.path in ('/click_down.wav','/click_up.wav'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'audio/wav')
             if method=='GET' and u.path=='/alignment.pdf': return self.send(200,open(f'{HERE}/static/alignment_a4.pdf','rb').read(),'application/pdf')
+            if method=='GET' and u.path=='/api/current': return self.send(200,CURRENT)
             if u.path=='/api/live':
                 if method=='POST': LIVE.update(data=json.loads(self.body()),seq=LIVE['seq']+1); return self.send(200,{'seq':LIVE['seq']})
                 return self.send(200,{'seq':LIVE['seq'],'data':LIVE['data'] if str(LIVE['seq'])!=q.get('after') else None})
@@ -117,6 +119,7 @@ class H(BaseHTTPRequestHandler):
                 else: name=safe(q.get('name','model.3mf')); body=self.body()
                 if not name.lower().endswith('.3mf'): return self.send(400,{'error':'send a .3mf'})
                 i=start(name,body,'demo' if 'demo' in q else 'upload','fresh' in q,q.get('pick'),'ask' in q,'copies' in q)
+                if 'show' in q: CURRENT.update(id=i,seq=CURRENT['seq']+1)   # open viewers switch to it
                 return self.send(202,{'id':i,'poser':f'http://127.0.0.1:{PORT}/?id={i}'})
             m=re.fullmatch(r'/api/models/([0-9a-f]{32})(?:/(\w+))?',u.path)
             if not m or m[1] not in runs: return self.send(404,{'error':'not found'})
