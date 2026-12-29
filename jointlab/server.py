@@ -180,12 +180,13 @@ class H(BaseHTTPRequestHandler):
                 data.update(units='mm',up='Z',model=r['name'],parts={p:(np.array(M).reshape(4,4).T@np.array(A)).tolist() for p,M,A in zip(rig['pieces'],data['matrices'],rig['assembly'])})
                 data['parts'].update({n:np.array(data['matrices'][k]).reshape(4,4).T.tolist() for n,k in rig.get('extra',[])})   # bearings are already seated in model.glb
                 if rig.get('slots'): data.update(exported(r,rig))
+                variant=data.pop('variant',None)
                 if what=='scene':
                     name=scene.write(SCENES,r['name'],f'{d}/model.glb',data,data['studio'],f"{d}/{r['name']}"); note(i,f'scene exported {name}'); return self.send(200,{'folder':name})
                 if what=='preview':   # built like an export but never kept, so it is not one of the product's poses
                     with tempfile.TemporaryDirectory() as t:
                         out=f"{t}/{scene.write(t,r['name'],f'{d}/model.glb',data,data['studio'],d+'/'+r['name'])}"
-                        body=dict(scene=open(f'{out}/scene.json',encoding='utf-8').read(),glb_base64=base64.b64encode(open(f'{out}/model.glb','rb').read()).decode())
+                        body=dict(scene=open(f'{out}/scene.json',encoding='utf-8').read(),glb_base64=base64.b64encode(open(f'{out}/model.glb','rb').read()).decode(),variant=variant)
                     return self.send(202,json.loads(forge(r['forge'],'/api/jointlab/preview',body)))
                 f=f'{d}/pose.json'
                 if what=='save': os.makedirs(SAVES,exist_ok=True); f=f"{SAVES}/{r['name'][:-4]}_{time.strftime('%Y-%m-%d_%H-%M-%S')}.json"; note(i,f'pose saved {f}')
