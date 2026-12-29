@@ -374,7 +374,7 @@ function trackTip(f){tip.visible=false;if(!xr||!f)return;xr.fingers=[];
  for(const H of xr.hands.values())if(H.skin)H.skin.group.visible=false;   // shown again only while tracked
  for(const src of xr.session.inputSources){const p=pinchPoint(f,src);let H=xr.hands.get(src);if(!H)xr.hands.set(src,H={});
   if(!xr.placed){if(src.hand)drawHand(f,src,H);if(p){tip.position.copy(p);tip.visible=true}continue}
-  if(!p){H.fresh=false;H.drag=H.lamp=null;letGo(H);continue}
+  if(!p){H.fresh=false;H.drag=H.lamp=null;dropTool(H);letGo(H);continue}
   table.updateMatrixWorld(true);const hand=src.hand?readHand(f,src,H):null;
   poke(f,src,H);if(H.drag){panel3.position.copy(p).add(H.drag);panel3.updateMatrixWorld(true);continue}
   // Fist grab. A closing hand also reads as a pinch, so a part in the palm replaces whatever the pinch picked up.
@@ -384,7 +384,8 @@ function trackTip(f){tip.visible=false;if(!xr||!f)return;xr.fingers=[];
    log('viewer','AR fist grabbed p'+H.g.i+' curl '+hand.curl.toFixed(2));drawPanel('holding part '+H.g.i)}
   if(H.palm&&(!hand||!hand.fist)){H.palm=false;letGo(H)}if(H.g&&H.palm)H.fresh=false;
   const at=H.palm&&hand?hand.palm:p,pose=handPose(f,src);H.sm=H.sm?H.sm.lerp(at,.8):at.clone();table.updateMatrixWorld(true);const w=toModel(H.sm);
-  if(H.fresh){H.fresh=false;if(panelPinch(H,p))continue;H.lamp=Studio.grab(w);if(H.lamp!==null)continue;
+  if(H.tool){const t=Studio.move(H.tool,p,w);if(t&&frames%6===0)drawPanel(t);continue}
+  if(H.fresh){H.fresh=false;H.tool=Studio.hold(p,w);if(H.tool)continue;if(panelPinch(H,p))continue;H.lamp=Studio.grab(w);if(H.lamp!==null)continue;
    const pin=grabs.find(g=>g.pin&&world(g.b,g.p).distanceTo(w)<20/scale);if(pin){drop(pin);continue}
    const i=nearest(w);log('viewer',i<0?'AR pinch: nothing within 20 mm':'AR pinch grabbed p'+i);drawPanel(i<0?'nothing in reach':'holding part '+i);if(i>=0){glow(H.hover,0);H.hover=-1;H.g=addGrab(i,w);H.g.max=10;H.h=[];H.wq=pose&&pose.q;H.bq=H.g.b.q.clone();xr.last=H.g.i}}
   if(H.lamp!=null){Studio.drag(H.lamp,w);continue}
@@ -414,6 +415,7 @@ function holdPlace(f){if(!xr||!f||!(xr.placed||xr.restoring))return;const s=xr,r
  const turn=Math.atan2(Math.sin(yaw-s.yaw),Math.cos(yaw-s.yaw));if(p.distanceTo(s.at)<.002&&Math.abs(turn)<.003)return;
  panel3.position.sub(s.at).applyAxisAngle(up,turn).add(p);panel3.rotation.y+=turn;panel3.updateMatrixWorld(true);   // the menu moves with the model
  s.at=p;s.yaw=yaw;placeTable();for(const H of s.hands.values())H.last=[]}   // a jump is not hand speed
+function dropTool(H){const t=Studio.release(H.tool);H.tool=null;if(t)drawPanel(t)}
 function applyAR(){studioPage=false;Align.reset();setScale(scale);gz.detach();clearHands(xr);
  sim.bodies.forEach(b=>b.real=true);scene.background=null;grid.visible=false;sun.position.set(1,3,2);scene.add(tip);scene.add(panel3);drawPanel();if(xr.placed)placePanel();else panel3.visible=false;
  if(xr.placed)placeTable();else table.visible=false}
@@ -431,7 +433,7 @@ function leaveAR(){if(!xr)return;const s0=xr;if(sign)scene.remove(sign);scene.re
 async function enterAR(){const session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['local-floor'],optionalFeatures:["hand-tracking","anchors"]});
  [...grabs].forEach(drop);drags.clear();xr={session,placed:false,hands:new Map()};
  session.addEventListener('end',leaveAR);session.addEventListener('selectstart',pinch);
- session.addEventListener('selectend',e=>{const H=xr&&xr.hands.get(e.inputSource);if(H){H.fresh=false;H.drag=H.lamp=null;if(!H.palm)letGo(H)}});
+ session.addEventListener('selectend',e=>{const H=xr&&xr.hands.get(e.inputSource);if(H){H.fresh=false;H.drag=H.lamp=null;dropTool(H);if(!H.palm)letGo(H)}});
  applyAR();R.setClearAlpha(0);cam.near=.01;cam.far=10;cam.updateProjectionMatrix();
  try{R.xr.enabled=true;R.xr.setReferenceSpaceType('local-floor');await R.xr.setSession(session);log('viewer','AR started');restoreAnchor()}
  catch(e){session.end();throw e}}
