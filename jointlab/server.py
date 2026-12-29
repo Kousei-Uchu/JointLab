@@ -1,5 +1,5 @@
 """python server.py (API only)  |  python standalone.py (with UI)  |  jointlab serve"""
-import os,sys,signal,zipfile,json,re,uuid,time,shutil,hashlib,threading,traceback,subprocess,atexit,numpy as np
+import os,sys,signal,zipfile,json,re,uuid,time,shutil,hashlib,threading,traceback,subprocess,atexit,tempfile,base64,urllib.request,numpy as np
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlparse,parse_qs
 from . import paths, runlog, scene
@@ -80,6 +80,15 @@ def exported(r,rig):
         m['pos']=np.round(back[:3,:3]@m['pos']+back[:3,3],3).tolist(); m['axis']=np.round(back[:3,:3]@m['axis'],4).tolist()
         m['part']=rig['pieces'][m['part']]
     return h
+def forge(port,path,data=None):
+    """Talk to the Forge that sent this model. Always on this PC: only its port is taken from the request."""
+    ask=urllib.request.Request(f'http://127.0.0.1:{port}{path}',data=None if data is None else json.dumps(data).encode(),headers={'Content-Type':'application/json'})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(ask,timeout=60) as a: return a.read()
+    except urllib.error.HTTPError as e:
+        try: why=json.loads(e.read())['detail']
+        except Exception: why=str(e)
+        raise RuntimeError(why)
 def finish(i):
     r=runs.get(i)
     if r and r['log']:
@@ -119,6 +128,7 @@ class H(BaseHTTPRequestHandler):
                 else: name=safe(q.get('name','model.3mf')); body=self.body()
                 if not name.lower().endswith('.3mf'): return self.send(400,{'error':'send a .3mf'})
                 i=start(name,body,'demo' if 'demo' in q else 'upload','fresh' in q,q.get('pick'),'ask' in q,'copies' in q)
+                if q.get('forge','').isdigit(): runs[i]['forge']=int(q['forge'])
                 if 'show' in q: CURRENT.update(id=i,seq=CURRENT['seq']+1)   # open viewers switch to it
                 return self.send(202,{'id':i,'poser':f'http://127.0.0.1:{PORT}/?id={i}'})
             m=re.fullmatch(r'/api/models/([0-9a-f]{32})(?:/(\w+))?',u.path)
@@ -128,7 +138,7 @@ class H(BaseHTTPRequestHandler):
                 text=open(f'{d}/progress.txt',errors='replace').read() if os.path.exists(f'{d}/progress.txt') else ''
                 j=re.findall(r'joint (\d+)/(\d+)',text)
                 prog=1 if r['status']=='ready' else .95 if 'packaging' in text else .1+.83*int(j[-1][0])/int(j[-1][1]) if j else .05
-                r['seen']=time.time(); return self.send(200,{'status':r['status'],'progress':prog,'message':(text.strip().splitlines() or [r['status']])[-1][:200],**({'choices':r['choices']} if r['status']=='choose' else {})})
+                r['seen']=time.time(); return self.send(200,{'forge':'forge' in r,'status':r['status'],'progress':prog,'message':(text.strip().splitlines() or [r['status']])[-1][:200],**({'choices':r['choices']} if r['status']=='choose' else {})})
             if method=='GET' and what in ('rig','pose'):
                 return self.send(200,open(f'{d}/{what}.json','rb').read()) if os.path.exists(f'{d}/{what}.json') else self.send(404,{'error':'not ready'})
             if method=='GET' and what=='slots':
@@ -138,6 +148,12 @@ class H(BaseHTTPRequestHandler):
                 f=f"{SAVES}/{safe(q.get('file',''))}"
                 if 'file' in q: note(i,f'load pose {f}'); return self.send(200,open(f,'rb').read())
                 return self.send(200,sorted(n for n in os.listdir(SAVES) if n.startswith(r['name'][:-4]+'_')) if os.path.isdir(SAVES) else [])
+            if method=='GET' and what=='preview' and 'forge' in r:
+                rid=q.get('render','')
+                if not re.fullmatch(r'[0-9a-f]{32}',rid): return self.send(404,{'error':'no such preview'})
+                if 'image' in q: return self.send(200,forge(r['forge'],f'/api/jointlab/renders/{rid}/image'),'image/png')
+                found=next((x for x in json.loads(forge(r['forge'],'/api/jointlab/renders')) if x['id']==rid),{})
+                return self.send(200,{'state':found.get('state','failed'),'error':found.get('error')})
             if method!='POST': return self.send(404,{'error':'not found'})
             raw=self.body()
             if what=='log':
@@ -155,13 +171,18 @@ class H(BaseHTTPRequestHandler):
                 if not ok: return self.send(400,{'error':'unknown slot, magnet or value'})
                 note(i,'part slots '+raw.decode(errors='replace')); return self.send(200,hardware(r,rig))
             if what=='close': r['closing']=time.time()+10; note(i,'viewer closed'); return self.send(200,{'ok':True})
-            if what in ('pose','save','scene'):
+            if what in ('pose','save','scene') or what=='preview' and 'forge' in r:
                 rig=json.load(open(f'{d}/rig.json')); data=json.loads(raw)
                 data.update(units='mm',up='Z',model=r['name'],parts={p:(np.array(M).reshape(4,4).T@np.array(A)).tolist() for p,M,A in zip(rig['pieces'],data['matrices'],rig['assembly'])})
                 data['parts'].update({n:np.array(data['matrices'][k]).reshape(4,4).T.tolist() for n,k in rig.get('extra',[])})   # bearings are already seated in model.glb
                 if rig.get('slots'): data.update(exported(r,rig))
                 if what=='scene':
                     name=scene.write(SCENES,r['name'],f'{d}/model.glb',data,data['studio'],f"{d}/{r['name']}"); note(i,f'scene exported {name}'); return self.send(200,{'folder':name})
+                if what=='preview':   # built like an export but never kept, so it is not one of the product's poses
+                    with tempfile.TemporaryDirectory() as t:
+                        out=f"{t}/{scene.write(t,r['name'],f'{d}/model.glb',data,data['studio'],d+'/'+r['name'])}"
+                        body=dict(scene=open(f'{out}/scene.json',encoding='utf-8').read(),glb_base64=base64.b64encode(open(f'{out}/model.glb','rb').read()).decode())
+                    return self.send(202,json.loads(forge(r['forge'],'/api/jointlab/preview',body)))
                 f=f'{d}/pose.json'
                 if what=='save': os.makedirs(SAVES,exist_ok=True); f=f"{SAVES}/{r['name'][:-4]}_{time.strftime('%Y-%m-%d_%H-%M-%S')}.json"; note(i,f'pose saved {f}')
                 open(f+'.tmp','w').write(json.dumps(data)); os.replace(f+'.tmp',f); return self.send(200,{'file':os.path.basename(f)})

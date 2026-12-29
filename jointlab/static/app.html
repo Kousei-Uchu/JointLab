@@ -577,6 +577,7 @@ async function startViewer(rig){if(rig.slots)hw=await j('/api/models/'+id+'/slot
   const d=await j('/api/models/'+id+'/saved?file='+encodeURIComponent(l[l.length-1]));[...grabs].forEach(drop);setScale(d.scale||1);d.state.forEach((s,i)=>{const b=sim.bodies[i];b.x.fromArray(s.p);b.px.copy(b.x);b.q.fromArray(s.q);b.fix=s.fix;meshes[i].material.emissive.setHex(s.fix?0x3366aa:0)});sim.joints.forEach(k=>k.rest=bend(k));Studio.restore(d.studio);log('viewer','loaded save '+l[l.length-1])});
  Studio.attach();
  button('Export scene',async()=>{const r=await j('/api/models/'+id+'/scene',{method:'POST',body:JSON.stringify({matrices:matrices(),scale,studio:Studio.world()})});$('note').textContent='Exported scenes/'+r.folder;log('viewer','exported '+r.folder)});
+ if(hasForge)button('Preview render',preview);
  button('Open another',()=>location.href='/');
  el.addEventListener('pointerup',()=>log('viewer','camera az='+az.toFixed(2)+' elev='+elev.toFixed(2)+' dist='+dist.toFixed(0)));addEventListener('wheel',e=>log('viewer','wheel '+e.deltaY+' holding='+!!dragging()),{passive:true});
  addEventListener('resize',()=>log('viewer','resize '+el.clientWidth+'x'+el.clientHeight));
@@ -586,6 +587,18 @@ async function startViewer(rig){if(rig.slots)hw=await j('/api/models/'+id+'/slot
  R.setAnimationLoop(frame)}
 setInterval(flush,2000);
 const $=id=>document.getElementById(id),Qs=new URLSearchParams(location.search),j=async(u,o)=>{const r=await fetch(u,o);if(!r.ok)throw new Error(u+' '+r.status);return r.json()};
+let hasForge=false;
+// A quick picture from Forge of exactly what is on screen. Nothing is saved.
+async function preview(){let box=$('preview');if(!box){box=document.createElement('div');box.id='preview';box.style.cssText='position:fixed;left:8px;bottom:8px;width:min(480px,45vw);background:#20252d;border-radius:8px;padding:8px;z-index:20';
+  box.innerHTML='<div></div><img alt="Preview render" style="display:block;width:100%"><button>Close</button>';document.body.appendChild(box);box.querySelector('button').onclick=()=>box.remove()}
+ const line=box.firstChild,img=box.querySelector('img'),ticket=box.ticket={};line.textContent='Sending to Forge…';img.hidden=true;
+ const ask=async(u,o)=>{const r=await fetch('/api/models/'+id+u,o),d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d};
+ try{const{id:rid}=await ask('/preview',{method:'POST',body:JSON.stringify({matrices:matrices(),scale,studio:Studio.world()})});
+  while(box.isConnected&&box.ticket===ticket){const s=await ask('/preview?render='+rid);
+   if(s.state==='done'){img.src='/api/models/'+id+'/preview?image=1&render='+rid;img.hidden=false;line.textContent='Preview';return}
+   if(s.state==='failed')throw new Error(s.error||'the render failed');
+   line.textContent=s.state==='queued'?'Waiting for another render to finish…':'Rendering…';await new Promise(r=>setTimeout(r,1000))}}
+ catch(e){if(box.ticket===ticket)line.textContent='Preview failed: '+e.message}}
 let id=Qs.get('id'),queue=[];const log=(s,m)=>{queue.push([s,m]);if(queue.length>5000)queue.shift()};
 for(const k of ['log','warn','error']){const o=console[k].bind(console);console[k]=(...a)=>{log('client',k+' '+a.join(' '));o(...a)}}
 addEventListener('error',e=>log('client','uncaught '+e.message+' '+e.filename+':'+e.lineno));addEventListener('unhandledrejection',e=>log('client','rejection '+e.reason));
@@ -598,6 +611,7 @@ function choose(list){$('bar2').hidden=true;$('msg').textContent='Which model sh
  b.onclick=async()=>{log('client','picked '+c.id);$('choices').innerHTML='';$('bar2').hidden=false;await j('/api/models/'+id+'/pick?pick='+c.id,{method:'POST'});done()};$('choices').appendChild(b)}))}
 (async()=>{if(!id)return;$('home').hidden=true;$('prog').hidden=false;let s=await j('/api/models/'+id);if(s.status==='choose')await choose(s.choices);
  do{s=await j('/api/models/'+id);$('bar2').value=s.progress;$('msg').textContent=s.status+': '+s.message;if(s.status==='queued'||s.status==='analyzing')await new Promise(r=>setTimeout(r,1000))}while(s.status==='queued'||s.status==='analyzing');
+ hasForge=s.forge;
  if(s.status!=='ready'){$('msg').textContent='Analysis failed. The details are in logs/ (solver.log and server.log).';return}
  const rig=await j('/api/models/'+id+'/rig');$('prog').hidden=true;$('work').hidden=false;await startViewer(rig)})().catch(e=>{console.error(e.stack||e);$('msg').textContent=e.message});
 
