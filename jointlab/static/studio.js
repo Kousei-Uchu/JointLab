@@ -143,6 +143,7 @@ const Studio=(()=>{
   R.setRenderTarget(was.t);R.xr.enabled=was.xr;scene.background=was.bg;floor.visible=false;hide.forEach(o=>o.visible=true)}
  return{
   NAMES,open,close,press,grab,drag,hold,move,release,headset,isOn:()=>on,
+  recolour(change){const want=looking;look(false);change();meshes.forEach(m=>delete m.userData.plain);look(want)},
   reload(){if(!panel)return;const keep=st,c=centre0,s=sel;reset();st=keep;centre0=c;sel=s;apply();draw()},
   // back on the desktop: the page's lighting and panel follow what was done in the headset
   left(){camBox.visible=false;for(const o of [screen,outline,ghost])if(o)o.visible=false;apply();draw()},

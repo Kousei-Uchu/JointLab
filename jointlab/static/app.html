@@ -207,7 +207,23 @@ const gpuName=(()=>{const gl=R.getContext(),x=gl.getExtension('WEBGL_debug_rende
 const cam=new THREE.PerspectiveCamera(35,1,1,5000);cam.up.set(0,0,1);
 let savePose,table,grid,sun,xr=null,scene,root,M,sim,meshes,grabs=[],sel=null,gz,proxy,gmode='off',pivot,scale=1,az=-1.2,elev=.6,dist=300,size=100;const centre=V([0,0,0]),drags=new Map();
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer;
-function load(m){M=m;grabs=[];sel=null;drags.clear();scene=new THREE.Scene();root=new THREE.Group();table=new THREE.Group();scene.add(table);table.add(root);scene.background=new THREE.Color(0x15181d);
+// Show filament colours instead of the part tints. swaps: [colour in the file, colour to show] pairs; null brings the tints back.
+// Only what is on screen changes: an exported scene keeps the file's colours, which Forge swaps itself for each variant.
+function recolour(swaps){const to=new Map(swaps||[]),as=h=>to.get(h.slice(0,7).toLowerCase())||h.slice(0,7),steel=new THREE.Color(0xc9ced6);
+ Studio.recolour(()=>meshes.forEach(mesh=>{const {p,tint}=mesh.userData.src,mat=mesh.material,col=mesh.geometry.attributes.color,fil=p.fil&&as(p.fil);
+  const own=swaps&&fil?new THREE.Color(fil):tint;mesh.userData.look.fil=fil;
+  if(!col){mat.color.copy(own);return}
+  const pc=p.paint&&new Uint8Array(bytes(p.paint)),pal=pc&&M.palette.map(h=>new THREE.Color(swaps?as(h):h));
+  for(let k=0;k<col.count;k++)(p.hw!==undefined&&k>=p.hw*3?steel:pc?pal[pc[k/3|0]]:own).toArray(col.array,k*3);col.needsUpdate=true}))}
+async function variantPicker(before){const pick=variantSelect=document.createElement('select');pick.setAttribute('aria-label','Colours');before.before(pick);let list=[],seen='';
+ const fill=async()=>{let d;try{d=await j('/api/models/'+id+'/variants')}catch(e){log('viewer','variant colours: '+e.message);return}
+  const now=JSON.stringify(d.variants||[]);if(now===seen)return;seen=now;const was=pick.selectedOptions[0]?.text;list=d.variants||[];
+  pick.replaceChildren(new Option('Part tints'),new Option('File colours'),...list.map(v=>new Option(v.title||'Variant')));
+  const at=[...pick.options].findIndex(o=>o.text===was);pick.selectedIndex=Math.max(at,0);pick.onchange()};
+ pick.onchange=()=>{const n=pick.selectedIndex;recolour(variantSwaps=n===0?null:n===1?[]:list[n-2].swaps)};
+ addEventListener('focus',()=>{if(pick.isConnected)fill()});await fill()}
+let variantSwaps=null,variantSelect=null;
+function load(m){if(m!==M){variantSwaps=null;if(variantSelect)variantSelect.selectedIndex=0}M=m;grabs=[];sel=null;drags.clear();scene=new THREE.Scene();root=new THREE.Group();table=new THREE.Group();scene.add(table);table.add(root);scene.background=new THREE.Color(0x15181d);
  scene.add(new THREE.HemisphereLight(0xffffff,0x333344,.8));sun=new THREE.DirectionalLight(0xffffff,.5);sun.position.set(1,-2,3);scene.add(sun);
  const box=new THREE.Box3(),parts=[];
  meshes=m.parts.map((p,i)=>{const q=new Int16Array(bytes(p.v)),pos=new Float32Array(q.length);for(let k=0;k<q.length;k++)pos[k]=q[k]/100+m.o[k%3];
@@ -219,11 +235,11 @@ function load(m){M=m;grabs=[];sel=null;drags.clear();scene=new THREE.Scene();roo
   const tint=p.col?new THREE.Color(p.col):new THREE.Color().setHSL((i*.137)%1,.45,.6),mat=new THREE.MeshPhongMaterial({color:tint,specular:0,shininess:1});
   if(p.hw!==undefined||p.paint){const n=g.attributes.position.count,c3=new Float32Array(n*3),steel=new THREE.Color(0xc9ced6),pc=p.paint&&new Uint8Array(bytes(p.paint)),pal=p.paint&&m.palette.map(h=>new THREE.Color(h));
    for(let k=0;k<n;k++)(p.hw!==undefined&&k>=p.hw*3?steel:pc?pal[pc[k/3|0]]:tint).toArray(c3,k*3);g.setAttribute('color',new THREE.BufferAttribute(c3,3));mat.color.set(0xffffff);mat.vertexColors=true}
-  const mesh=new THREE.Mesh(g,mat);mesh.position.copy(c);mesh.userData.i=i;mesh.userData.c=c;mesh.userData.look={fil:p.fil,hw:p.hw,paint:!!p.paint};root.add(mesh);return mesh});
+  const mesh=new THREE.Mesh(g,mat);mesh.position.copy(c);mesh.userData.i=i;mesh.userData.c=c;mesh.userData.look={fil:p.fil,hw:p.hw,paint:!!p.paint};mesh.userData.src={p,tint};root.add(mesh);return mesh});
  sim=makeSim(m.C,parts,m.N||[]);makeSwitch(m);makeMagnets();box.getCenter(centre);const ext=box.getSize(new THREE.Vector3());size=ext.length();sim.wall={c:centre.clone(),r:size*2.5};az=ext.y>ext.x?-.35:-1.25;elev=.7;dist=size*1.6;
  grid=new THREE.GridHelper(size*6,48,0x46505e,0x2b313a);grid.rotation.x=Math.PI/2;grid.position.set(centre.x,centre.y,sim.floor-.05);scene.add(grid);
  pivot=V([centre.x,centre.y,sim.floor]);setScale(scale);makeGizmo();if(xr)applyAR();
- document.getElementById('note').textContent=m.note+' Drag a part to move it, drag the background to orbit. Shift-drag drops a pin that stays; right-click a pin to remove it.';if(typeof Studio!=='undefined')Studio.reload()}
+ document.getElementById('note').textContent=m.note+' Drag a part to move it, drag the background to orbit. Shift-drag drops a pin that stays; right-click a pin to remove it.';if(typeof Studio!=='undefined'){Studio.reload();if(variantSwaps)recolour(variantSwaps)}}
 function setScale(v){scale=clamp(v,.1,10);root.scale.setScalar(scale);root.position.copy(pivot).multiplyScalar(1-scale);root.updateMatrixWorld(true);showScale()}
 function showScale(){const r=document.getElementById('scale');if(!r)return;r.value=Math.log2(scale);r.nextSibling.textContent=scale.toFixed(2)+'×'}
 const toModel=w=>root.worldToLocal(w.clone()),toWorld=p=>root.localToWorld(p.clone());
@@ -577,7 +593,7 @@ async function startViewer(rig){if(rig.slots)hw=await j('/api/models/'+id+'/slot
   const d=await j('/api/models/'+id+'/saved?file='+encodeURIComponent(l[l.length-1]));[...grabs].forEach(drop);setScale(d.scale||1);d.state.forEach((s,i)=>{const b=sim.bodies[i];b.x.fromArray(s.p);b.px.copy(b.x);b.q.fromArray(s.q);b.fix=s.fix;meshes[i].material.emissive.setHex(s.fix?0x3366aa:0)});sim.joints.forEach(k=>k.rest=bend(k));Studio.restore(d.studio);log('viewer','loaded save '+l[l.length-1])});
  Studio.attach();
  button('Export scene',async()=>{const r=await j('/api/models/'+id+'/scene',{method:'POST',body:JSON.stringify({matrices:matrices(),scale,studio:Studio.world()})});$('note').textContent='Exported scenes/'+r.folder;log('viewer','exported '+r.folder)});
- if(hasForge)button('Preview render',preview);
+ if(hasForge){variantPicker(button('Preview render',preview))}
  button('Open another',()=>location.href='/');
  el.addEventListener('pointerup',()=>log('viewer','camera az='+az.toFixed(2)+' elev='+elev.toFixed(2)+' dist='+dist.toFixed(0)));addEventListener('wheel',e=>log('viewer','wheel '+e.deltaY+' holding='+!!dragging()),{passive:true});
  addEventListener('resize',()=>log('viewer','resize '+el.clientWidth+'x'+el.clientHeight));
