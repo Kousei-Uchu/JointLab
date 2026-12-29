@@ -92,4 +92,6 @@ Change either with `JOINTLAB_HOME`, `serve(home=...)` or `jointlab serve --home`
 ## Studio
 **Studio** adds up to four lights and a camera with a live preview. They are kept with **Save pose**.
 
+In AR, press **Studio** on the menu. Pinch a light or the camera and drag it; the buttons change brightness, softness, fill, colour and lens, and **Camera here** puts the camera at your head. A screen above the menu shows what the camera sees. Not yet tried on a headset.
+
 **Export scene** writes what Forge needs; see [docs/scene-format.md](docs/scene-format.md).

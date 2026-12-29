@@ -223,7 +223,7 @@ function load(m){M=m;grabs=[];sel=null;drags.clear();scene=new THREE.Scene();roo
  sim=makeSim(m.C,parts,m.N||[]);makeSwitch(m);makeMagnets();box.getCenter(centre);const ext=box.getSize(new THREE.Vector3());size=ext.length();sim.wall={c:centre.clone(),r:size*2.5};az=ext.y>ext.x?-.35:-1.25;elev=.7;dist=size*1.6;
  grid=new THREE.GridHelper(size*6,48,0x46505e,0x2b313a);grid.rotation.x=Math.PI/2;grid.position.set(centre.x,centre.y,sim.floor-.05);scene.add(grid);
  pivot=V([centre.x,centre.y,sim.floor]);setScale(scale);makeGizmo();if(xr)applyAR();
- document.getElementById('note').textContent=m.note+' Drag a part to move it, drag the background to orbit. Shift-drag drops a pin that stays; right-click a pin to remove it.'}
+ document.getElementById('note').textContent=m.note+' Drag a part to move it, drag the background to orbit. Shift-drag drops a pin that stays; right-click a pin to remove it.';if(typeof Studio!=='undefined')Studio.reload()}
 function setScale(v){scale=clamp(v,.1,10);root.scale.setScalar(scale);root.position.copy(pivot).multiplyScalar(1-scale);root.updateMatrixWorld(true);showScale()}
 function showScale(){const r=document.getElementById('scale');if(!r)return;r.value=Math.log2(scale);r.nextSibling.textContent=scale.toFixed(2)+'×'}
 const toModel=w=>root.worldToLocal(w.clone()),toWorld=p=>root.localToWorld(p.clone());
@@ -374,7 +374,7 @@ function trackTip(f){tip.visible=false;if(!xr||!f)return;xr.fingers=[];
  for(const H of xr.hands.values())if(H.skin)H.skin.group.visible=false;   // shown again only while tracked
  for(const src of xr.session.inputSources){const p=pinchPoint(f,src);let H=xr.hands.get(src);if(!H)xr.hands.set(src,H={});
   if(!xr.placed){if(src.hand)drawHand(f,src,H);if(p){tip.position.copy(p);tip.visible=true}continue}
-  if(!p){H.fresh=false;H.drag=null;letGo(H);continue}
+  if(!p){H.fresh=false;H.drag=H.lamp=null;letGo(H);continue}
   table.updateMatrixWorld(true);const hand=src.hand?readHand(f,src,H):null;
   poke(f,src,H);if(H.drag){panel3.position.copy(p).add(H.drag);panel3.updateMatrixWorld(true);continue}
   // Fist grab. A closing hand also reads as a pinch, so a part in the palm replaces whatever the pinch picked up.
@@ -384,14 +384,15 @@ function trackTip(f){tip.visible=false;if(!xr||!f)return;xr.fingers=[];
    log('viewer','AR fist grabbed p'+H.g.i+' curl '+hand.curl.toFixed(2));drawPanel('holding part '+H.g.i)}
   if(H.palm&&(!hand||!hand.fist)){H.palm=false;letGo(H)}if(H.g&&H.palm)H.fresh=false;
   const at=H.palm&&hand?hand.palm:p,pose=handPose(f,src);H.sm=H.sm?H.sm.lerp(at,.8):at.clone();table.updateMatrixWorld(true);const w=toModel(H.sm);
-  if(H.fresh){H.fresh=false;if(panelPinch(H,p))continue;
+  if(H.fresh){H.fresh=false;if(panelPinch(H,p))continue;H.lamp=Studio.grab(w);if(H.lamp!==null)continue;
    const pin=grabs.find(g=>g.pin&&world(g.b,g.p).distanceTo(w)<20/scale);if(pin){drop(pin);continue}
    const i=nearest(w);log('viewer',i<0?'AR pinch: nothing within 20 mm':'AR pinch grabbed p'+i);drawPanel(i<0?'nothing in reach':'holding part '+i);if(i>=0){glow(H.hover,0);H.hover=-1;H.g=addGrab(i,w);H.g.max=10;H.h=[];H.wq=pose&&pose.q;H.bq=H.g.b.q.clone();xr.last=H.g.i}}
+  if(H.lamp!=null){Studio.drag(H.lamp,w);continue}
   const g=H.g;
   if(g){g.t.copy(w);g.t.z=Math.max(g.t.z,sim.floor);if(pose&&H.wq)g.q=pose.q.clone().multiply(H.wq.clone().invert()).multiply(H.bq);
    H.h.push([performance.now(),g.t.clone()]);if(H.h.length>12)H.h.shift()}
   else if(frames%6===0){const i=nearest(w);if(i!==H.hover){glow(H.hover,0);H.hover=i;glow(i,0x335533)}}}
- sim.fingers=xr.fingers;limitLines()}
+ sim.fingers=xr.fingers;limitLines();Studio.headset(panel3)}
 const flag=new THREE.Mesh(new THREE.SphereGeometry(.008),new THREE.MeshBasicMaterial({color:0x44dd66}));
 function placeTable(){table.quaternion.setFromAxisAngle(V([0,1,0]),xr.yaw).multiply(Q().setFromAxisAngle(V([1,0,0]),-Math.PI/2));
  table.scale.setScalar(.001);table.position.copy(pivot).multiplyScalar(-.001).applyQuaternion(table.quaternion).add(xr.at);table.visible=true}
@@ -413,7 +414,7 @@ function holdPlace(f){if(!xr||!f||!(xr.placed||xr.restoring))return;const s=xr,r
  const turn=Math.atan2(Math.sin(yaw-s.yaw),Math.cos(yaw-s.yaw));if(p.distanceTo(s.at)<.002&&Math.abs(turn)<.003)return;
  panel3.position.sub(s.at).applyAxisAngle(up,turn).add(p);panel3.rotation.y+=turn;panel3.updateMatrixWorld(true);   // the menu moves with the model
  s.at=p;s.yaw=yaw;placeTable();for(const H of s.hands.values())H.last=[]}   // a jump is not hand speed
-function applyAR(){Align.reset();setScale(scale);gz.detach();clearHands(xr);
+function applyAR(){studioPage=false;Align.reset();setScale(scale);gz.detach();clearHands(xr);
  sim.bodies.forEach(b=>b.real=true);scene.background=null;grid.visible=false;sun.position.set(1,3,2);scene.add(tip);scene.add(panel3);drawPanel();if(xr.placed)placePanel();else panel3.visible=false;
  if(xr.placed)placeTable();else table.visible=false}
 function pinch(e){if(!xr)return;if(xr.placed){const H=xr.hands.get(e.inputSource);if(H)H.fresh=true;return}const p=pinchPoint(e.frame,e.inputSource);if(!p)return;
@@ -426,31 +427,34 @@ function pinch(e){if(!xr)return;if(xr.placed){const H=xr.hands.get(e.inputSource
  forgetAnchor();xr.placed=true;tip.visible=false;placeTable();placePanel();log('viewer','AR placed at '+r3(p.toArray()))}
 function leaveAR(){if(!xr)return;const s0=xr;if(sign)scene.remove(sign);scene.remove(flag);[...grabs].filter(g=>!g.pin).forEach(drop);sim.fingers=null;clearHands(s0);sim.bodies.forEach((b,i)=>{b.real=false;glow(i,0)});xr=null;R.setClearAlpha(1);cam.near=1;cam.far=5000;cam.updateProjectionMatrix();
  scene.background=new THREE.Color(0x15181d);grid.visible=true;sun.position.set(1,-2,3);scene.remove(tip);scene.remove(panel3);lines.forEach(l=>l.visible=false);
- table.position.set(0,0,0);table.quaternion.identity();table.scale.set(1,1,1);table.visible=true;setScale(scale);log('viewer','AR ended')}
+ table.position.set(0,0,0);table.quaternion.identity();table.scale.set(1,1,1);table.visible=true;setScale(scale);studioPage=false;Studio.left();log('viewer','AR ended')}
 async function enterAR(){const session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['local-floor'],optionalFeatures:["hand-tracking","anchors"]});
  [...grabs].forEach(drop);drags.clear();xr={session,placed:false,hands:new Map()};
  session.addEventListener('end',leaveAR);session.addEventListener('selectstart',pinch);
- session.addEventListener('selectend',e=>{const H=xr&&xr.hands.get(e.inputSource);if(H){H.fresh=false;H.drag=null;if(!H.palm)letGo(H)}});
+ session.addEventListener('selectend',e=>{const H=xr&&xr.hands.get(e.inputSource);if(H){H.fresh=false;H.drag=H.lamp=null;if(!H.palm)letGo(H)}});
  applyAR();R.setClearAlpha(0);cam.near=.01;cam.far=10;cam.updateProjectionMatrix();
  try{R.xr.enabled=true;R.xr.setReferenceSpaceType('local-floor');await R.xr.setSession(session);log('viewer','AR started');restoreAnchor()}
  catch(e){session.end();throw e}}
 // Menu: real buttons standing beside the model. Push them with a fingertip; pinch the top bar to move the menu.
-const NAMES=['Pin','Freeze','Reset','Save pose','Move model','Exit','Touch on/off','Bigger','Smaller'],panel3=new THREE.Group();
+const NAMES=['Pin','Freeze','Reset','Save pose','Move model','Exit','Touch on/off','Bigger','Smaller','Studio'],panel3=new THREE.Group();
+let studioPage=false;const names=()=>studioPage?Studio.NAMES:NAMES;
 function menuKey(w,h,x,y){const c=document.createElement('canvas');c.width=w*5000;c.height=h*5000;const tex=new THREE.CanvasTexture(c),side=new THREE.MeshBasicMaterial({color:0x20252d}),
   m=new THREE.Mesh(new THREE.BoxGeometry(w,h,.012),[side,side,side,side,new THREE.MeshBasicMaterial({map:tex}),side]);m.position.set(x,y,0);panel3.add(m);
- m.label=(t,bg)=>{const g=c.getContext('2d');g.fillStyle=bg||'#3a414c';g.fillRect(0,0,c.width,c.height);g.fillStyle='#fff';g.font='30px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(t,c.width/2,c.height/2);tex.needsUpdate=true};return m}
-const keys=NAMES.map((n,i)=>menuKey(.052,.034,(i%2-.5)*.058,.04-(i>>1)*.04)),head=menuKey(.11,.022,0,.074);
-function drawPanel(msg){keys.forEach((m,i)=>m.label(NAMES[i],i===0&&xr&&xr.pinning?'#b5761f':''));head.label(msg||'\u2261 drag me','#20252d')}
-function placePanel(){const half=pivot?size*.0005*.7*scale:.1,right=V([Math.cos(xr.yaw),0,-Math.sin(xr.yaw)]);panel3.position.copy(xr.at).addScaledVector(right,half+.09);panel3.position.y+=.13;
+ m.label=(t,bg)=>{tex.encoding=R.outputEncoding;m.material[4].needsUpdate=true;const g=c.getContext('2d');g.fillStyle=bg||'#3a414c';g.fillRect(0,0,c.width,c.height);g.fillStyle='#fff';g.font='30px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(t,c.width/2,c.height/2);tex.needsUpdate=true};return m}
+const keys=Array.from({length:15},(_,i)=>menuKey(.052,.034,(i%3-1)*.058,.04-Math.floor(i/3)*.04)),head=menuKey(.17,.022,0,.074);
+function drawPanel(msg){keys.forEach((m,i)=>{const n=names()[i];m.visible=!!n;if(n)m.label(n,n==='Pin'&&xr&&xr.pinning?'#b5761f':'')});head.label(msg||'\u2261 drag me','#20252d')}
+function placePanel(){const half=pivot?size*.0005*.7*scale:.1,right=V([Math.cos(xr.yaw),0,-Math.sin(xr.yaw)]);panel3.position.copy(xr.at).addScaledVector(right,half+.11);panel3.position.y+=.17;
  panel3.rotation.set(-.5,xr.yaw,0,'YXZ');panel3.visible=true;panel3.updateMatrixWorld(true)}
 function poke(f,src,H){if(!panel3.visible||H.g||H.drag)return;const ref=R.xr.getReferenceSpace(),s=src.hand?f.getJointPose(src.hand.get('index-finger-tip'),ref):f.getPose(src.targetRaySpace,ref);if(!s)return;
  const l=panel3.worldToLocal(V(AX.map(c=>s.transform.position[c]))),was=H.tip;H.tip=l.clone();
- keys.forEach((m,i)=>{const over=Math.abs(l.x-m.position.x)<.026&&Math.abs(l.y-m.position.y)<.017&&l.z>-.025&&l.z<.006;if(over)m.position.z=Math.max(-.008,l.z-.006);else if(H.on===i)m.position.z=0;
-  if(over&&l.z<0&&was&&was.z>=0&&H.on!==i){H.on=i;press(NAMES[i])}else if(H.on===i&&!over){H.on=-1;m.position.z=0}})}
-function panelPinch(H,p){if(!panel3.visible)return false;const l=panel3.worldToLocal(p.clone());if(Math.abs(l.x)>.07||l.y<-.14||l.y>.095||Math.abs(l.z)>.04)return false;
+ keys.forEach((m,i)=>{const over=m.visible&&Math.abs(l.x-m.position.x)<.026&&Math.abs(l.y-m.position.y)<.017&&l.z>-.025&&l.z<.006;if(over)m.position.z=Math.max(-.008,l.z-.006);else if(H.on===i)m.position.z=0;
+  if(over&&l.z<0&&was&&was.z>=0&&H.on!==i){H.on=i;press(names()[i])}else if(H.on===i&&!over){H.on=-1;m.position.z=0}})}
+function panelPinch(H,p){if(!panel3.visible)return false;const l=panel3.worldToLocal(p.clone());if(Math.abs(l.x)>.1||l.y<-.14||l.y>.095||Math.abs(l.z)>.04)return false;
  if(l.y>.055)H.drag=panel3.position.clone().sub(p);return true}
 function press(n){log('viewer','AR button '+n);
- if(n==='Pin'){xr.pinning=!xr.pinning;drawPanel(xr.pinning?'releases now pin':'')}
+ if(studioPage){if(n==='Back'||n==='Lights off'){if(n==='Lights off')Studio.close();studioPage=false;drawPanel()}else drawPanel(Studio.press(n,V([0,0,0]).setFromMatrixPosition(cam.matrixWorld)))}
+ else if(n==='Studio'){Studio.open();studioPage=true;drawPanel('pinch a light or the camera')}
+ else if(n==='Pin'){xr.pinning=!xr.pinning;drawPanel(xr.pinning?'releases now pin':'')}
  else if(n==='Freeze'){const b=sim.bodies[xr.last];if(b){b.fix=!b.fix;b.px.copy(b.x);glow(xr.last,0);drawPanel(b.fix?'last part frozen':'unfrozen')}else drawPanel('grab a part first')}
  else if(n==='Reset'){xr.last=undefined;load(M);makeOverlay()}
  else if(n==='Save pose')savePose().then(()=>drawPanel('saved'),()=>drawPanel('save failed'));
