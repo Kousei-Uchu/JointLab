@@ -10,7 +10,7 @@ Windows (PowerShell):
 
 | Call | Does |
 |---|---|
-| `POST /api/models?name=x.3mf` (file as body) | starts analysis, returns `id` and `poser` URL. Add `&pick=o<id>`, `p<plate>` or `all`; without it the first plate is solved |
+| `POST /api/models?name=x.3mf` (file as body) | starts analysis, returns `id` and `poser` URL. Add `&pick=o<id>`, `p<plate>`, `all` or `asm`; without it the first plate is solved |
 | `GET /api/models/<id>` | `queued`, `analyzing`, `ready` or `failed` (see data/<id>/log.txt) |
 | `GET /api/models/<id>/pose` | per-part 4x4 matrices (mm, Z up), available once the poser window has opened |
 
@@ -36,6 +36,9 @@ The **Scale** slider (0.25x to 8x) enlarges the whole model; in AR use **Bigger*
 **Lifting:** pick a model up and the joints you lift hang under their own weight. Set it down and they hold again, in the pose they ended up in.
 **Throwing:** let go of a part while it is still moving to throw it, along with everything jointed to it. It flies, spins, bounces and stays within reach of the grid. Catch it to stop it. Anything pinned or fixed cannot be thrown.
 Ball joints stop dead at their limits, and a diagonal swing is limited the same as a straight one.
+
+## Assembly View
+If the parts were put together in Bambu Studio or Orca Slicer's Assembly View and the project saved, the plate picker offers **As assembled in Assembly View** (`pick=asm`). It takes every copy, across all plates, where you put it. The choice is only shown when the assembly differs from the plate layout. Tested with made-up files that follow Bambu Studio's format, not yet with a slicer's own file.
 
 ## Nested rings
 Sets of loose rings around one centre get no joints. Each ring is held only by its neighbours' walls.

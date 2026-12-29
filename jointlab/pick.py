@@ -2,6 +2,7 @@
 A choice id is 'o<object id>' (one object), 'p<plate>' (one of each on that plate) or 'all' (one of each in the file)."""
 import re,xml.etree.ElementTree as ET,numpy as np
 from . import connect_joints as cj
+from . import assembly
 
 def scan(files):
     """{'items':[{id,name,plate,size,key}], 'plates':{number:name}} for every build item, reading each mesh once."""
@@ -35,7 +36,7 @@ def scan(files):
         name=re.sub(r'\.(stl|3mf|obj|step)(?=$|[ _(])','',names.get(oid) or f'object {oid}',flags=re.I)
         items.append(dict(id=oid,name=name,plate=where.get(oid,1),size=np.round(np.ptp(V,axis=0),1).tolist(),key=key))
     for i in items: plates.setdefault(i['plate'],'')
-    return dict(items=items,plates=plates)
+    return dict(items=items,plates=plates,assembled=assembly.arranged(files))
 
 def trimesh_points(v,T): return np.asarray(v)@T[:3,:3].T+T[:3,3]
 
@@ -52,6 +53,8 @@ def choices(found,keep=False):
         first=g[0]; on=sorted({i['plate'] for i in g})
         out.append(dict(id='o'+first['id'],label=first['name'],detail=f"{size(first['size'])} · plate {', '.join(map(str,on))}"+(f' · {len(g)} copies' if len(g)>1 else '')))
     seen=set()
+    asm=[i for i in items if i['id'] in found.get('assembled',())]
+    if len(asm)>1: out.insert(0,dict(id='asm',label='As assembled in Assembly View',detail=f'{len(asm)} parts, placed as in your slicer'))
     for n in sorted(found['plates']):
         g=_unique([i for i in items if i['plate']==n]); keys=frozenset(x[0]['key'] for x in g)
         if len(g)<2 or keys in seen: continue
@@ -68,6 +71,10 @@ def resolve(found,pick=''):
     items=found['items']
     if not items: raise ValueError('this 3MF has nothing on any plate')
     if pick=='all': return items
+    if pick=='asm':
+        out=[i for i in items if i['id'] in found.get('assembled',())]
+        if not out: raise ValueError('this 3MF has nothing arranged in Assembly View')
+        return out
     if not pick: pick=f"p{min(i['plate'] for i in items)}"
     if pick[0]=='p': out=[i for i in items if str(i['plate'])==pick[1:]]
     else:

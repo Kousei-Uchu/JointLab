@@ -10,6 +10,7 @@ from scipy import ndimage
 
 from . import solve_joints as S, connect_joints as cj, hardware, nest, mxswitch, paint, par
 from . import magnets, paths, runlog
+from . import assembly as assembly_view
 from .errors import AnalysisError
 
 
@@ -165,10 +166,14 @@ def analyze(model_path, out_dir, choice='', run_log=None, keep_copies=False):
     def arrays(m): return np.asarray(m.vertices, np.float32), np.asarray(m.faces, np.int32)   # full resolution: the GPU draws every triangle
 
     o = np.mean([m.bounds.mean(0) for m in ms], 0); parts = []
-    try: painted = paint.load(cj.read_package(src))
+    def package():   # the file as it was solved: paint is matched by position
+        files = cj.read_package(src)
+        return assembly_view.place(files) if choice == 'asm' else files
+
+    try: painted = paint.load(package())
     except Exception:   # colours are decoration: never lose a solved model over them
         logging.exception('painted colours could not be read'); painted = None; warn.append('the painted colours could not be read')
-    try: fils = None if painted else paint.load(cj.read_package(src), painted_only=False)
+    try: fils = None if painted else paint.load(package(), painted_only=False)
     except Exception: logging.exception('filament colours could not be read'); fils = None
 
     def drawn(k):   # part k as drawn: subdivided along the paint, a palette index per triangle

@@ -8,6 +8,7 @@ from . import hardware
 import manifold3d
 from . import pick as picker
 from . import par
+from . import assembly
 from scipy.spatial import cKDTree
 
 path = sys.argv[1]
@@ -18,8 +19,11 @@ files = cj.read_package(path)
 found = picker.scan(files)
 chosen = picker.resolve(found, choice)
 files = picker.keep(files, found, chosen)
+assembled = choice == 'asm'
+if assembled:
+    files = assembly.place(files)
 loaded = cj.load_plate_objects(files)
-keep_copies = '--keep-copies' in sys.argv
+keep_copies = assembled or '--keep-copies' in sys.argv   # an assembly needs every copy it uses
 objs = loaded if keep_copies else cj.dedupe_plate_objects(files, loaded)
 # Copies are normally one model, but three different plants need three pots.
 pots = [] if keep_copies else [o for o in objs if hardware.pot_seat(o['world'])]
@@ -227,6 +231,9 @@ def _merge_intersecting(pieces_list):
         for i in range(n):
             for j in range(i + 1, n):
                 if find(i) == find(j):
+                    continue
+                # assembled parts overlap where they plug together; they are still separate parts
+                if assembled and pieces_list[i]['entry'].split('/')[0] != pieces_list[j]['entry'].split('/')[0]:
                     continue
                 pa, pb = pieces_list[i], pieces_list[j]
                 if np.any(pa['bb0'] > pb['bb1'] + 0.2) or np.any(pb['bb0'] > pa['bb1'] + 0.2):
