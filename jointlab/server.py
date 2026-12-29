@@ -4,6 +4,7 @@ from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlparse,parse_qs
 from . import paths, runlog, scene
 HERE=paths.PKG   # code and static files
+LIVE={'seq':0,'data':None}   # the pose being worked on, for preview windows
 def configure(port=None):
     """(Re)read where to keep files and which port to use. Call before serving."""
     global DATA,DEMO,SAVES,SCENES,PORT,CONFIRMED
@@ -103,10 +104,13 @@ class H(BaseHTTPRequestHandler):
             if host not in ('127.0.0.1','localhost'): return self.send(403,{'error':'local only'})
             if method=='GET' and u.path in ('/','/three.js'):
                 return self.send(200,open(f'{HERE}/static/'+('app.html' if u.path=='/' else 'three.min.js'),'rb').read(),'text/html; charset=utf-8' if u.path=='/' else 'text/javascript')
-            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js','/studio.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
+            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js','/studio.js','/live.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
             if method=='GET' and u.path=='/gizmo.js': return self.send(200,open(f'{HERE}/static/TransformControls.js','rb').read(),'text/javascript')
             if method=='GET' and u.path in ('/click_down.wav','/click_up.wav'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'audio/wav')
             if method=='GET' and u.path=='/alignment.pdf': return self.send(200,open(f'{HERE}/static/alignment_a4.pdf','rb').read(),'application/pdf')
+            if u.path=='/api/live':
+                if method=='POST': LIVE.update(data=json.loads(self.body()),seq=LIVE['seq']+1); return self.send(200,{'seq':LIVE['seq']})
+                return self.send(200,{'seq':LIVE['seq'],'data':LIVE['data'] if str(LIVE['seq'])!=q.get('after') else None})
             if u.path=='/api/demos': return self.send(200,sorted(f for f in (os.listdir(DEMO) if os.path.isdir(DEMO) else []) if f.lower().endswith('.3mf')))
             if method=='POST' and u.path=='/api/models':
                 if 'demo' in q: name=safe(q['demo']); body=open(f'{DEMO}/{name}','rb').read()

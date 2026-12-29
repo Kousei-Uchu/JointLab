@@ -1,7 +1,7 @@
 // Studio lights and camera. Uses the viewer's globals (scene, root, meshes, sim, cam, R, el).
 // Everything is kept in model millimetres, Z up; world() converts it for the scene file.
 const Studio=(()=>{
- let on=false,st,sel=0,rig=[],floor,fill,centre0,panel,view;
+ let on=false,framed=false,following=false,st,sel=0,rig=[],floor,fill,centre0,panel,view;
  const RAD=Math.PI/180,v3=a=>new THREE.Vector3(...a),arr=v=>v.toArray().map(x=>+x.toFixed(3));
  const newLight=az=>({az,el:45,dist:size*2,power:.9,soft:.4,color:'#fff4e6'});
  const at=l=>v3([Math.cos(l.az*RAD)*Math.cos(l.el*RAD),Math.sin(l.az*RAD)*Math.cos(l.el*RAD),Math.sin(l.el*RAD)]).multiplyScalar(l.dist).add(centre0);
@@ -13,7 +13,9 @@ const Studio=(()=>{
   floor.position.set(centre0.x,centre0.y,sim.floor);floor.receiveShadow=true;root.add(floor);
   view=new THREE.PerspectiveCamera(20,1.5,1,20000);view.up.set(0,0,1);
   R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFShadowMap;meshes.forEach(m=>{m.castShadow=m.receiveShadow=true});
-  fromView();apply()}
+  apply()}
+ // the camera starts where the view is, read only once the view has been framed
+ function frameOnce(){if(!framed){framed=true;fromView()}}
  function apply(){
   while(rig.length>st.lights.length){const r=rig.pop();root.remove(r.light,r.light.target,r.dot)}
   st.lights.forEach((l,i)=>{let r=rig[i];
@@ -35,21 +37,24 @@ const Studio=(()=>{
    const c=document.createElement('input');c.type='color';c.value=l.color;c.oninput=()=>{l.color=c.value;apply()};panel.appendChild(c);
    btn('Remove light',()=>{st.lights.splice(sel,1);sel=0;apply();draw()})}
   slider('Fill light',0,1.5,.05,st.ambient,v=>st.ambient=v);
-  panel.appendChild(document.createElement('hr'));btn('Set camera from this view',fromView);
+  panel.appendChild(document.createElement('hr'));btn('Set camera from this view',()=>{framed=true;fromView()});
   slider('Lens (mm)',24,200,1,st.camera.focal,v=>st.camera.focal=v)}
  return{
   attach(){reset();panel=document.createElement('div');panel.id='studio';panel.hidden=true;document.body.appendChild(panel);
-   button('Studio',b=>{on=!on;b.className=on?'on':'';panel.hidden=!on;apply();draw();log('viewer','studio '+on)})},
+   button('Studio',b=>{on=!on;if(on)frameOnce();b.className=on?'on':'';panel.hidden=!on;apply();draw();log('viewer','studio '+on)})},
   state:()=>st,
-  restore(s){if(!s)return;st=JSON.parse(JSON.stringify(s));sel=0;apply();draw()},
-  world(){root.updateMatrixWorld(true);const w=p=>arr(toWorld(v3(p)));
+  // what the live preview shows: the studio camera when the studio is on, otherwise this view
+  live(){const s=JSON.parse(JSON.stringify(st));if(!on&&!R.xr.isPresenting){s.camera.position=arr(toModel(cam.position));s.camera.target=arr(toModel(centre));s.camera.focal=38}return{studio:s,lit:on}},
+  follow(s,lit){following=true;on=lit;st=s;sel=-1;apply()},
+  restore(s){if(!s)return;framed=true;st=JSON.parse(JSON.stringify(s));sel=0;apply();draw()},
+  world(){frameOnce();root.updateMatrixWorld(true);const w=p=>arr(toWorld(v3(p)));
    return{ambient:st.ambient,camera:{position_mm:w(st.camera.position),target_mm:w(st.camera.target),focal_length_mm:st.camera.focal,sensor_mm:[36,24]},
     lights:st.lights.map(l=>({type:'spot',position_mm:w(arr(at(l))),target_mm:w(arr(centre0)),brightness:l.power,softness:l.soft,color:l.color}))}},
   // the studio camera's picture, in the upper right corner
-  preview(){if(!on||R.xr.isPresenting)return;
+  preview(){if(!(on||following)||R.xr.isPresenting)return;
    view.position.copy(toWorld(v3(st.camera.position)));view.lookAt(toWorld(v3(st.camera.target)));
    view.fov=2*Math.atan(12/st.camera.focal)/RAD;view.updateProjectionMatrix();
-   const w=Math.min(360,el.clientWidth*.4),h=w/1.5;
+   const w=following?Math.min(el.clientWidth,el.clientHeight*1.5):Math.min(360,el.clientWidth*.4),h=w/1.5;
    const hide=[grid,gz,...grabs.map(g=>g.dot),...rig.map(r=>r.dot),typeof dbg!=='undefined'&&dbg].filter(o=>o&&o.visible);
-   hide.forEach(o=>o.visible=false);const x=el.clientWidth-w-8,y=el.clientHeight-h-8;R.setScissorTest(true);R.setScissor(x,y,w,h);R.setViewport(x,y,w,h);R.render(scene,view);
+   hide.forEach(o=>o.visible=false);const x=following?(el.clientWidth-w)/2:el.clientWidth-w-8,y=following?(el.clientHeight-h)/2:el.clientHeight-h-8;if(following){R.setViewport(0,0,el.clientWidth,el.clientHeight);R.clear()}R.setScissorTest(true);R.setScissor(x,y,w,h);R.setViewport(x,y,w,h);R.render(scene,view);
    R.setScissorTest(false);R.setViewport(0,0,el.clientWidth,el.clientHeight);hide.forEach(o=>o.visible=true)}}})();
