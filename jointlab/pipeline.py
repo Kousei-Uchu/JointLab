@@ -168,6 +168,8 @@ def analyze(model_path, out_dir, choice='', run_log=None, keep_copies=False):
     try: painted = paint.load(cj.read_package(src))
     except Exception:   # colours are decoration: never lose a solved model over them
         logging.exception('painted colours could not be read'); painted = None; warn.append('the painted colours could not be read')
+    try: fils = None if painted else paint.load(cj.read_package(src), painted_only=False)
+    except Exception: logging.exception('filament colours could not be read'); fils = None
 
     def drawn(k):   # part k as drawn: subdivided along the paint, a palette index per triangle
         back = np.linalg.inv(assembly[k]); T, c = paint.apply(painted, ms[k].triangles @ back[:3, :3].T + back[:3, 3]); T = T @ assembly[k][:3, :3].T + assembly[k][:3, 3]
@@ -178,12 +180,17 @@ def analyze(model_path, out_dir, choice='', run_log=None, keep_copies=False):
         if painted and k < printed:
             try: V, F, pc = drawn(k)
             except Exception: logging.exception('paint on part %d', k); warn.append(f'part {k}: painted colours could not be drawn')
+        if fils and k < printed:   # the studio preview shows the filament; the ordinary view keeps its own tints
+            try:
+                back = np.linalg.inv(assembly[k]); c = paint.apply(fils, ms[k].triangles @ back[:3, :3].T + back[:3, 3])[1]
+                tag['fil'] = fils.palette[int(np.bincount(c).argmax())]
+            except Exception: logging.exception('filament colour of part %d', k)
         if k in ringed:
             c = chains[ringed[k]]; pi, po = c['prof'][k]; u = lambda a: b64(np.round(np.nan_to_num(a) * 100).astype(np.uint16))
-            tag = dict(ring=dict(c=[round(c['axis'][0], 3), round(c['axis'][1], 3), round(c['z0'], 3)], h=round(c['h'], 3), nz=len(pi), chain=ringed[k], inner=u(pi), outer=u(po)))
+            tag.update(ring=dict(c=[round(c['axis'][0], 3), round(c['axis'][1], 3), round(c['z0'], 3)], h=round(c['h'], 3), nz=len(pi), chain=ringed[k], inner=u(pi), outer=u(po)))
         if k >= printed: tag = dict(hw=0)                  # a bearing ring on its own
         elif k in hw:                                  # printed part first, then its bearing ring, which the viewer paints grey
-            v2, f2 = np.asarray(hw[k].vertices, np.float32), np.asarray(hw[k].faces, np.int32); tag = dict(hw=len(F))
+            v2, f2 = np.asarray(hw[k].vertices, np.float32), np.asarray(hw[k].faces, np.int32); tag['hw'] = len(F)
             V, F = np.vstack([V, v2]), np.vstack([F, f2 + len(V)]); m = trimesh.util.concatenate([m, hw[k]])
         if pc is not None: tag['paint'] = b64(pc)
         lo, h, n, x = field(m); sp, _ = trimesh.sample.sample_surface(m, 300, seed=2); q = lambda v: b64(np.round((v - o) * 100).astype(np.int16))

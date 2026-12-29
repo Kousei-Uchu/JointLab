@@ -12,7 +12,7 @@
   if(r.data.id!==id){location.replace('/?follow=1&id='+r.data.id);return}
   seq=r.seq;paused=true;setScale(r.data.scale||1);
   r.data.state.forEach((s,i)=>{const b=sim.bodies[i];if(!b)return;b.x.fromArray(s.p);b.px.copy(b.x);b.q.fromArray(s.q)});
-  Studio.follow(r.data.studio,r.data.lit)}
+  Studio.follow(r.data.studio)}
  setInterval(async()=>{
   if(busy)return;busy=true;
   try{

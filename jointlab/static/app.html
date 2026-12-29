@@ -219,7 +219,7 @@ function load(m){M=m;grabs=[];sel=null;drags.clear();scene=new THREE.Scene();roo
   const tint=p.col?new THREE.Color(p.col):new THREE.Color().setHSL((i*.137)%1,.45,.6),mat=new THREE.MeshPhongMaterial({color:tint,specular:0,shininess:1});
   if(p.hw!==undefined||p.paint){const n=g.attributes.position.count,c3=new Float32Array(n*3),steel=new THREE.Color(0xc9ced6),pc=p.paint&&new Uint8Array(bytes(p.paint)),pal=p.paint&&m.palette.map(h=>new THREE.Color(h));
    for(let k=0;k<n;k++)(p.hw!==undefined&&k>=p.hw*3?steel:pc?pal[pc[k/3|0]]:tint).toArray(c3,k*3);g.setAttribute('color',new THREE.BufferAttribute(c3,3));mat.color.set(0xffffff);mat.vertexColors=true}
-  const mesh=new THREE.Mesh(g,mat);mesh.position.copy(c);mesh.userData.i=i;mesh.userData.c=c;root.add(mesh);return mesh});
+  const mesh=new THREE.Mesh(g,mat);mesh.position.copy(c);mesh.userData.i=i;mesh.userData.c=c;mesh.userData.look={fil:p.fil,hw:p.hw,paint:!!p.paint};root.add(mesh);return mesh});
  sim=makeSim(m.C,parts,m.N||[]);makeSwitch(m);makeMagnets();box.getCenter(centre);const ext=box.getSize(new THREE.Vector3());size=ext.length();sim.wall={c:centre.clone(),r:size*2.5};az=ext.y>ext.x?-.35:-1.25;elev=.7;dist=size*1.6;
  grid=new THREE.GridHelper(size*6,48,0x46505e,0x2b313a);grid.rotation.x=Math.PI/2;grid.position.set(centre.x,centre.y,sim.floor-.05);scene.add(grid);
  pivot=V([centre.x,centre.y,sim.floor]);setScale(scale);makeGizmo();if(xr)applyAR();
