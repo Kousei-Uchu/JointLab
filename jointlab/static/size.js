@@ -59,3 +59,9 @@ const Size=(()=>{
   a.href=draw(m).toDataURL('image/png');a.download=(M.name||'model').replace(/\.\w+$/,'')+'-size.png';a.click();
   if(straighten&&!m.uncurled)$('note').textContent='No chain of joints to uncurl, so it was measured as it is.'}}
 })();
+// Forge, showing this page in a frame, asks for the picture. Only a page on this PC is answered.
+addEventListener('message',e=>{
+ if(e.data?.type!=='size-request'||!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(e.origin))return;
+ if(typeof meshes==='undefined'||!meshes?.length||!sim)return;            // still solving: Forge asks again
+ const m=Size.measure(e.data.uncurl);
+ e.source.postMessage({type:'size',asked:e.data.asked,length:m.length,width:m.width,height:m.height,png:Size.draw(m).toDataURL('image/png')},e.origin)});
