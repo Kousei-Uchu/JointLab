@@ -29,9 +29,10 @@ const Size=(()=>{
  const extent=(pts,yaw)=>{const box=new THREE.Box3(),v=new THREE.Vector3();pts.forEach(p=>box.expandByPoint(v.copy(p).applyAxisAngle(UP,yaw)));return box};
  // the turn about vertical with the smallest footprint, with the longer side along X
  function square(pts){let best=0,area=Infinity;for(let d=-90;d<90;d+=.5){const s=extent(pts,d*Math.PI/180).getSize(new THREE.Vector3());if(s.x>=s.y&&s.x*s.y<area-1e-6){area=s.x*s.y;best=d*Math.PI/180}}return best}
- function measure(straighten){
+ function measure(straighten,pose){
   const kept=sim.bodies.map(b=>[b.x.clone(),b.q.clone()]);
-  try{const uncurled=straighten&&uncurl(),pts=points(),yaw=square(pts),box=extent(pts,yaw),s=box.getSize(new THREE.Vector3());
+  try{if(pose)sim.bodies.forEach((b,i)=>{b.x.fromArray(pose[i][0]);b.q.fromArray(pose[i][1])});
+   const uncurled=straighten&&uncurl(),pts=points(),yaw=square(pts),box=extent(pts,yaw),s=box.getSize(new THREE.Vector3());
    const group=new THREE.Group();group.rotation.z=yaw;
    meshes.forEach((m,i)=>{const c=new THREE.Mesh(m.geometry,m.material);c.position.copy(sim.bodies[i].x);c.quaternion.copy(sim.bodies[i].q);group.add(c)});
    return{group,box,length:s.x,width:s.y,height:s.z,uncurled}}
@@ -55,7 +56,8 @@ const Size=(()=>{
    const v=view(r,m,axis,k);g.drawImage(v.image,x,pad);rule(x,pad+v.H+20,x+v.W,pad+v.H+20,label+' '+mm(size));
    if(axis==='side')rule(x-30,pad,x-30,pad+v.H,'Height '+mm(m.height));x+=v.W+gap}
   r.dispose();r.forceContextLoss();return out}
- return{measure,draw,picture(straighten){const m=measure(straighten),a=document.createElement('a');
+ const current=()=>sim.bodies.map(b=>[b.x.toArray(),b.q.toArray()]);
+ return{measure,draw,current,picture(straighten){const m=measure(straighten),a=document.createElement('a');
   a.href=draw(m).toDataURL('image/png');a.download=(M.name||'model').replace(/\.\w+$/,'')+'-size.png';a.click();
   if(straighten&&!m.uncurled)$('note').textContent='No chain of joints to uncurl, so it was measured as it is.'}}
 })();
@@ -63,5 +65,7 @@ const Size=(()=>{
 addEventListener('message',e=>{
  if(e.data?.type!=='size-request'||!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(e.origin))return;
  if(typeof meshes==='undefined'||!meshes?.length||!sim)return;            // still solving: Forge asks again
- const m=Size.measure(e.data.uncurl);
- e.source.postMessage({type:'size',asked:e.data.asked,length:m.length,width:m.width,height:m.height,png:Size.draw(m).toDataURL('image/png')},e.origin)});
+ // a pose kept by Forge is only used if it still fits this model
+ const fits=e.data.pose?.length===sim.bodies.length,m=Size.measure(e.data.uncurl,fits?e.data.pose:null);
+ e.source.postMessage({type:'size',asked:e.data.asked,length:m.length,width:m.width,height:m.height,png:Size.draw(m).toDataURL('image/png'),
+  pose:Size.current(),stale:!!e.data.pose&&!fits},e.origin)});
