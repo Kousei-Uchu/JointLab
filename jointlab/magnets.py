@@ -4,6 +4,7 @@ A pocket is a flat round floor with a round wall rising from it. Open pockets an
 (for magnets dropped in during a paused print) are both found. Hex pockets and through holes are not.
 """
 import numpy as np
+import trimesh
 from scipy.spatial import cKDTree
 
 SIZES = {'5x3': (5.0, 3.0), '6x2': (6.0, 2.0)}
@@ -30,9 +31,22 @@ def _arrays(mesh):
 
 def _floors(mesh, a):
     """Flat groups of triangles that are round, as (faces, centre, normal, radius)."""
-    for faces, normal in zip(mesh.facets, np.asarray(mesh.facets_normal)):
+    # grouped here by distance to the plane: trimesh's facets break a floor of long thin triangles into slivers,
+    # whose normals are too noisy to compare
+    pairs = mesh.face_adjacency.copy()
+    small = a['areas'][pairs[:, 0]] < a['areas'][pairs[:, 1]]
+    pairs[small] = pairs[small][:, ::-1]                      # the bigger triangle of each pair first: its plane counts
+    big, other = pairs.T
+    off = np.abs(np.einsum('ijk,ik->ij', a['V'][a['F'][other]] - a['middles'][big][:, None], a['normals'][big])).max(1)
+    flat = pairs[(off < .03) & (np.einsum('ij,ij->i', a['normals'][big], a['normals'][other]) > .9)]
+    for faces in trimesh.graph.connected_components(flat, nodes=np.arange(len(a['F'])), min_len=4):
         area = a['areas'][faces].sum()
         if not 8 <= area <= 36:           # discs of 5 to 6.5 mm are 19.6 to 33 mm2
+            continue
+        normal = (a['normals'][faces] * a['areas'][faces, None]).sum(0)
+        normal /= np.linalg.norm(normal)
+        height = a['V'][np.unique(a['F'][faces])] @ normal
+        if np.ptp(height) > .08:
             continue
         edges = np.sort(a['F'][faces][:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1)
         edges, count = np.unique(edges, axis=0, return_counts=True)

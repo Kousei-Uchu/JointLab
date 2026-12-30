@@ -1,5 +1,5 @@
 import sys, os, json, numpy as np
-from . import connect_joints as cj
+from . import connect_joints as cj, barrel
 import trimesh
 from . import fuse
 from . import classify
@@ -69,8 +69,9 @@ for e in [x for x in all_entries if not any(x is t for t in lettering)]:
         pieces, hinges = [e["world"]], []
     for h in hinges:
         pinned.append((pieces[h['a']], pieces[h['b']], h))
+    biggest = max((abs(x.volume) for x in pieces), default=0)
     for pi, piece in enumerate(pieces):
-        if not real(piece):
+        if not real(piece) or abs(piece.volume) < 2 and biggest > 1000 * max(abs(piece.volume), 1):   # a speck beside a large part
             continue
         name = f"p{piece_index}"
         bb0, bb1 = piece.bounds
@@ -534,9 +535,16 @@ for ma, mb, h in pinned:
         continue
     exact[tuple(sorted((ia, ib)))] = dict(h, a=ia, b=ib, lim=classify.hinge_travel(ma, mb, h['pivot'], h['axis']))
     print('pinned ring: hinge', ia, ib, 'travel', exact[tuple(sorted((ia, ib)))]['lim'])
+rings = {i for k in exact for i in k}
+connections = [c for c in connections if not (c['a_piece'] in rings and c['b_piece'] in rings)]
+# Long print-in-place hinges: one cylinder shared along the seam says exactly how the two parts turn.
+for i, k, h in barrel.find([p['mesh'] for p in all_pieces]) if not is_chainmail else []:
+    key = tuple(sorted((all_pieces[i]['idx'], all_pieces[k]['idx'])))
+    if key in exact: continue
+    exact[key] = dict(h, a=key[0], b=key[1], lim=classify.hinge_travel(all_pieces[key[0]]['mesh'], all_pieces[key[1]]['mesh'], h['pivot'], h['axis']))
+    print('long hinge', *key, 'length', h['length'], 'travel', exact[key]['lim'])
+    connections = [c for c in connections if tuple(sorted((c['a_piece'], c['b_piece']))) != key]
 if exact:
-    rings = {i for k in exact for i in k}
-    connections = [c for c in connections if not (c['a_piece'] in rings and c['b_piece'] in rings)]
     connections += [{'a_piece': h['a'], 'b_piece': h['b'], 'kind': 'pinned_hinge', 'a_feat': None, 'b_feat': None, 'dist': 0.0, 'via': 'feature'} for h in exact.values()]
     connected_pairs = set(tuple(sorted((c['a_piece'], c['b_piece']))) for c in connections)
 
