@@ -155,7 +155,7 @@ class H(BaseHTTPRequestHandler):
                 found=next((x for x in json.loads(forge(r['forge'],'/api/jointlab/renders')) if x['id']==rid),{})
                 return self.send(200,{'state':found.get('state','failed'),'error':found.get('error')})
             if method=='GET' and what=='variants' and 'forge' in r:   # the product's variants and their filament colours, from Forge
-                p=re.fullmatch(r'forge-p(\d+)\.3mf',r['name'])
+                p=re.fullmatch(r'forge-p(\d+)(?:-a\d+-n\d+)?\.3mf',r['name'])
                 if not p: return self.send(200,{'variants':[],'warnings':[]})
                 return self.send(200,forge(r['forge'],f'/api/jointlab/products/{p[1]}/variant-colours'))
             if method!='POST': return self.send(404,{'error':'not found'})
