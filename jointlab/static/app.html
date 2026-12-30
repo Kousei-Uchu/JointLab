@@ -522,7 +522,7 @@ el.onpointerdown=e=>{if(gz.dragging||gz.axis)return;el.setPointerCapture(e.point
  if(pin){const g=pin.object.userData.g;if(e.button===2){drop(g);return}if(gmode!=='off'){select(g);return}drags.set(e.pointerId,{g,plane:facing(pin.point)})}
  else if(hit&&e.button===0){const g=addGrab(hit.object.userData.i,toModel(hit.point),e.shiftKey);if(gmode!=='off'){select(g);return}drags.set(e.pointerId,{g,plane:facing(hit.point)})}
  else{if(sel&&!sel.pin)drop(sel);sel=null;gz.detach();drags.set(e.pointerId,{at:[e.clientX,e.clientY]})}};
-el.onpointermove=e=>{const d=drags.get(e.pointerId);if(!d)return;if(d.g){ray.setFromCamera(ndc(e),cam);const w=new THREE.Vector3();if(ray.ray.intersectPlane(d.plane,w)){d.g.t.copy(toModel(w));d.g.t.z=Math.max(d.g.t.z,sim.floor);(d.h=d.h||[]).push([performance.now(),d.g.t.clone()]);if(d.h.length>12)d.h.shift()}}
+el.onpointermove=e=>{if(Assemble.move(e))return;const d=drags.get(e.pointerId);if(!d)return;if(d.g){ray.setFromCamera(ndc(e),cam);const w=new THREE.Vector3();if(ray.ray.intersectPlane(d.plane,w)){d.g.t.copy(toModel(w));d.g.t.z=Math.max(d.g.t.z,sim.floor);(d.h=d.h||[]).push([performance.now(),d.g.t.clone()]);if(d.h.length>12)d.h.shift()}}
  else{az-=(e.clientX-d.at[0])*.008;elev=clamp(elev+(e.clientY-d.at[1])*.008,-.05,1.5);d.at=[e.clientX,e.clientY]}};
 el.onpointerup=el.onpointercancel=e=>{Assemble.up(e);const d=drags.get(e.pointerId);drags.delete(e.pointerId);if(d&&d.g&&!d.g.pin){drop(d.g);fling(d)}};
 function button(t,f){const b=document.createElement('button');b.textContent=t;b.onclick=()=>f(b);bar.appendChild(b);return b}
