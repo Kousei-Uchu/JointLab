@@ -311,6 +311,16 @@ def get_part_kinds(files):
             for part in obj.findall("part")}
 
 
+def get_lettering(files):
+    """{(object_id, part_id)} of parts made with the slicer's text or SVG tool. They decorate a part and never move."""
+    if CONFIG_PATH not in files:
+        return set()
+    return {(obj.get("id"), part.get("id"))
+            for obj in ET.fromstring(files[CONFIG_PATH]).findall("object")
+            for part in obj.findall("part")
+            if any(child.tag.split("}")[-1] in ("text_info", "BambuStudioShape") for child in part)}
+
+
 def subtract_negatives(solid, holes):
     """Cut every negative volume that reaches into 'solid' out of it.
 

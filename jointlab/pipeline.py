@@ -69,7 +69,7 @@ def analyze(model_path, out_dir, choice='', run_log=None, keep_copies=False):
         moves, sw, notes = mx; warn += notes
         for k, M in moves.items(): ms[k] = ms[k].copy(); ms[k].apply_transform(M); assembly[k] = M @ assembly[k]
         if sw:
-            held = {sw['base'], sw['cap'], *sw['follow']}
+            held = {sw['base'], sw['cap'], *sw['follow'], *sw['ride']}
             info['joints'] = [j for j in info['joints'] if not (at[j['piece']] in held or at[j['piece_b']] in held)]
             logging.info('switch: %s', json.dumps(sw))
     chains = [c for c in nest.find(ms) if not pinned & set(c['parts'])]; ringed = {k: n for n, c in enumerate(chains) for k in c['parts']}; N = []

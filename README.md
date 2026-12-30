@@ -46,6 +46,8 @@ Sets of loose rings around one centre get no joints. Each ring is held only by i
 ## Key switches
 A 14 mm square pocket gets the switch in `assets/box_bamboo.npz`; a part with a cross socket goes on its stem. Choose "All parts together", then press and hold the cap.
 
+Parts printed with the switch pocket or the keycap's cross facing the other way are turned over. Parts with three or more peg holes that match a face of the base or keycap are placed against it, and those on the keycap move with it. Lettering made with the slicer's text tool stays on its part and is never treated as a moving piece.
+
 ## Magnets
 JointLab finds round pockets made for 5x3 and 6x2 mm magnets (diameter and depth with printing clearance), including
 pockets sealed inside a part. Hex pockets and through holes are not detected. In the viewer each magnet starts with

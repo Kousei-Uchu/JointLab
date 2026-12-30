@@ -1,6 +1,7 @@
 """MX style switch (your Box Bamboo model, assets/box_bamboo.npz) and the prints designed around one.
 Switch coordinates are mm, centred on the stem, z = 0 as modelled."""
 import os,numpy as np,trimesh
+from . import holes
 HERE=os.path.dirname(os.path.abspath(__file__))
 FLOOR=-5.2        # underside of the lower housing: rests on the floor of the pocket
 STEM_TOP=9.6
@@ -91,15 +92,45 @@ def clean(m):
     s=[p for p in m.split(only_watertight=False) if len(p.faces)>50]
     return trimesh.util.concatenate(s) if s else m
 
+def _over(m):
+    """The part turned upside down where it lies."""
+    return _turn(180,[1,0,0],m.bounds.mean(0))
+
+def _clear(part,x,y,z0,z1,r,solid):
+    """Is there nothing of the part in a thin upright rod from z0 to z1?"""
+    rod=trimesh.creation.cylinder(radius=r,segment=[[x,y,z0],[x,y,z1]],sections=12)
+    try: return (solid(clean(part))^solid(rod)).volume()<.05
+    except Exception: return True
+
+def _facing(m,find,opens,solid):
+    """(4x4, result) with the feature `find` looks for open the right way, turning the part over if needed."""
+    first=None
+    for M in (np.eye(4),None):
+        if M is None: M=_over(m)
+        q=m.copy(); q.apply_transform(M); r=find(q)
+        if not r: continue
+        if opens(q,r,solid): return M,r
+        first=first or (M,r)
+    return first
+
+def _pocket(m): return cutout(m) or well(m)
+def _pocket_open(m,r,solid): return _clear(m,r[0],r[1],r[2]+.4,m.bounds[1,2]+1,2,solid)
+def _cross_open(m,r,solid): return _clear(m,r[0],r[1],m.bounds[0,2]-1,r[2]+1,.3,solid)
+
 def fit(ms,solid):
     """None if no part takes a switch, else (moves {part:4x4}, switch or None, warnings)."""
-    bases=[(k,s) for k,s in ((k,cutout(m) or well(m)) for k,m in enumerate(ms)) if s]
-    caps=[(k,c) for k,c in ((k,cross(m)) for k,m in enumerate(ms) if k not in {k for k,_ in bases}) if c]
+    ms=list(ms); over={}        # parts printed with the pocket or cross facing the wrong way are turned over first
+    def turned(k,found):
+        M,r=found
+        if not np.allclose(M,np.eye(4)): over[k]=M; ms[k]=ms[k].copy(); ms[k].apply_transform(M)
+        return k,r
+    bases=[turned(k,f) for k,f in ((k,_facing(m,_pocket,_pocket_open,solid)) for k,m in enumerate(ms)) if f]
+    caps=[turned(k,f) for k,f in ((k,_facing(m,cross,_cross_open,solid)) for k,m in enumerate(ms) if k not in {k for k,_ in bases}) if f]
     if not bases:
         return None if not caps else ({},None,['this is a keycap: choose "All parts together" to fit it to its switch'])
     a,(x,y,floor)=bases[0]; moves={}; warn=[]; base=ms[a]
     origin=np.array([x,y,floor-FLOOR])
-    follow=[]; capk=None; travel=FULL
+    follow=[]; ride=[]; capk=None; travel=FULL
     if caps:
         capk,(cx,cy,cz,depth)=caps[0]
         # the recess the cap sits in need not be centred on the switch: turn the cap (in quarters, to keep the cross aligned) to match
@@ -109,7 +140,13 @@ def fit(ms,solid):
         R=lambda d:np.array([[np.cos(d),-np.sin(d)],[np.sin(d),np.cos(d)]])
         quarter=min(range(4),key=lambda n:np.linalg.norm(R(n*np.pi/2)@have-want))
         seat=origin[2]+max(STEM_TOP-depth,SHOULDER)
-        moves[capk]=_move([x-cx,y-cy,seat-cz])@_turn(quarter*90,[0,0,1],[cx,cy,cz])
+        angle=quarter*90
+        # peg holes in both say exactly how the cap sits over the base
+        below=[f for f in holes.faces(base) if f['hole'] and abs(f['n'][2])>.9]
+        above=[f for f in holes.faces(ms[capk]) if f['hole'] and abs(f['n'][2])>.9]
+        turns=[t for t in (holes.yaw(a['p'],b['p']) for a in above for b in below) if t is not None]
+        if turns: angle=np.degrees(turns[0])
+        moves[capk]=_move([x-cx,y-cy,seat-cz])@_turn(angle,[0,0,1],[cx,cy,cz])
         cap=ms[capk].copy(); cap.apply_transform(moves[capk]); B=solid(clean(base)); rest=(solid(clean(cap))^B).volume()
         for d in np.arange(.1,FULL+.01,.1):     # how far can it really go before the print stops it
             q=clean(cap); q.apply_translation([0,0,-d])
@@ -118,15 +155,29 @@ def fit(ms,solid):
         if travel<CLICK: warn.append('it stops before the click point')
     else: warn.append('no keycap: choose "All parts together"')
     plugged=False
+    # parts whose peg holes match a face of the base or the cap go against that face
+    hosts=[(h,f) for h,M in ((a,np.eye(4)),(capk,moves.get(capk))) if h is not None
+           for f in holes.faces(ms[h].copy().apply_transform(M) if h!=a else base)]
     for k,m in enumerate(ms):
+        if k in (a,capk) or not hosts: continue
+        best=None
+        for i,(h,face) in enumerate(hosts):
+            for own in holes.faces(m):
+                r=holes.mate(own,face)
+                if r and (best is None or r[0]<best[0]): best=(r[0],r[1],i,h)
+        if best:
+            _,T,i,h=best; moves[k]=T; (follow if h==a else ride).append(k); del hosts[i]
+    for k,m in enumerate(ms):
+        if k in moves and k!=capk: continue
         T=None if k in (a,capk) else plug(base,m)
         if T is not None: moves[k]=T; follow.append(k); plugged=True; continue
         if k in (a,capk) or min(m.extents[:2])<min(base.extents[:2]): continue
         r=_shell(base,m,solid)
         if r and r[1]<.02*abs(m.volume): moves[k]=r[0]; follow.append(k)
-    low=min([base.bounds[0,2]]+[trimesh.transform_points(ms[k].bounds,moves[k])[:,2].min() for k in follow])
+    low=min([base.bounds[0,2]]+[trimesh.transform_points(ms[k].vertices,moves[k])[:,2].min() for k in follow])
     if low<0 or follow:        # rest the lowest point on the build plate
         lift=_move([0,0,-low])
-        for k in [a]+follow+([capk] if capk is not None else []): moves[k]=lift.__matmul__(moves.get(k,np.eye(4)))
+        for k in [a]+follow+ride+([capk] if capk is not None else []): moves[k]=lift.__matmul__(moves.get(k,np.eye(4)))
         origin[2]-=low
-    return moves,dict(plugged=plugged,base=a,cap=capk,follow=follow,origin=origin.tolist(),travel=travel,click=min(CLICK,travel)),warn
+    for k,M in over.items(): moves[k]=moves.get(k,np.eye(4))@M
+    return moves,dict(plugged=plugged,base=a,cap=capk,follow=follow,ride=ride,origin=origin.tolist(),travel=travel,click=min(CLICK,travel)),warn

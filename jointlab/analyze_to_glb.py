@@ -46,7 +46,15 @@ all_pieces = []
 piece_index = 0
 loose = []    # meshes that are rings of a nested set: no joints to look for
 pinned = []   # hinges known exactly from their pins: (mesh a, mesh b, hinge)
-for e in all_entries:
+# Lettering is its own part in the file. Each letter would count as a moving piece, so it is set aside here and added
+# to the piece it sits on once the joints are found. An object made only of lettering is solved like any other.
+text = cj.get_lettering(files)
+def is_text(e):
+    o = objs[e['obj_idx']]
+    return e['part_idx'] is not None and (o['object_id'], o['part_ids'][e['part_idx']]) in text
+bodies = {e['obj_idx'] for e in all_entries if not is_text(e)}
+lettering = [e for e in all_entries if is_text(e) and e['obj_idx'] in bodies]
+for e in [x for x in all_entries if not any(x is t for t in lettering)]:
     hinges = []
     try:
         pieces = list(e["world"].split(only_watertight=False))
@@ -67,7 +75,7 @@ for e in all_entries:
         name = f"p{piece_index}"
         bb0, bb1 = piece.bounds
         meshes.append((name, piece.copy()))
-        all_pieces.append({'idx': piece_index, 'entry': e['id'], 'mesh': piece, 'bb0': bb0, 'bb1': bb1, 'name': name})
+        all_pieces.append({'idx': piece_index, 'entry': e['id'], 'obj': e['obj_idx'], 'mesh': piece, 'bb0': bb0, 'bb1': bb1, 'name': name})
         piece_index += 1
 
 
@@ -263,7 +271,7 @@ def _merge_intersecting(pieces_list):
                 continue
             m = trimesh.util.concatenate([pieces_list[k]['mesh'] for k in idxs])
             bb0, bb1 = m.bounds
-            new_list.append({'idx': 0, 'entry': pieces_list[idxs[0]]['entry'], 'mesh': m, 'bb0': bb0, 'bb1': bb1, 'name': pieces_list[idxs[0]]['name']})
+            new_list.append({'idx': 0, 'entry': pieces_list[idxs[0]]['entry'], 'obj': pieces_list[idxs[0]]['obj'], 'mesh': m, 'bb0': bb0, 'bb1': bb1, 'name': pieces_list[idxs[0]]['name']})
             merged = True
         for k, p in enumerate(new_list):
             p['idx'] = k
@@ -763,6 +771,18 @@ bones = []
 for con in connections:
     a, b = con['a_piece'], con['b_piece']
     bones.append({'a_piece': a, 'b_piece': b, 'a_center': centroids[a].round(4).tolist(), 'b_center': centroids[b].round(4).tolist(), 'kind': con['kind']})
+
+def reach(a, b):   # how two boxes meet: the gap between them, then how much they overlap
+    gap = np.linalg.norm(np.maximum(0, np.maximum(a[0] - b[1], b[0] - a[1])))
+    return float(gap), -float(np.prod(np.maximum(0, np.minimum(a[1], b[1]) - np.maximum(a[0], b[0]))))
+
+worn = {}
+for e in lettering:
+    for letter in e['world'].split(only_watertight=False):   # a word can run across several pieces
+        hosts = [p for p in all_pieces if p['obj'] == e['obj_idx']] or all_pieces
+        host = min(hosts, key=lambda p: reach(letter.bounds, (p['bb0'], p['bb1'])))
+        worn.setdefault(host['idx'], []).append(letter)
+meshes = [(name, trimesh.util.concatenate([m, *worn[k]]) if k in worn else m) for k, (name, m) in enumerate(meshes)]
 
 scene = trimesh.Scene()
 for name, m in meshes:
