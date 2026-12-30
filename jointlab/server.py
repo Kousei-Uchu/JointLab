@@ -8,8 +8,8 @@ LIVE={'seq':0,'data':None}   # the pose being worked on, for preview windows
 CURRENT=dict(seq=0,id=None)   # the model Forge last asked every viewer to show
 def configure(port=None):
     """(Re)read where to keep files and which port to use. Call before serving."""
-    global DATA,DEMO,SAVES,SCENES,SETS,PORT,CONFIRMED
-    home=paths.home(); DATA=f'{home}/data'; DEMO=f'{home}/demo_3mfs'; SAVES=f'{home}/saves'; SCENES=f'{home}/scenes'; SETS=f'{home}/posesets.json'; CONFIRMED=f'{home}/confirmed'
+    global DATA,DEMO,SAVES,SCENES,SETS,PORT,CONFIRMED,ARRANGED
+    home=paths.home(); DATA=f'{home}/data'; DEMO=f'{home}/demo_3mfs'; SAVES=f'{home}/saves'; SCENES=f'{home}/scenes'; SETS=f'{home}/posesets.json'; CONFIRMED=f'{home}/confirmed'; ARRANGED=f'{home}/arrangements'
     PORT=int(port if port is not None else os.environ.get('JOINTLAB_PORT',8765))
 configure()
 runs={}; solving=threading.Lock(); confirming=threading.Lock()
@@ -58,6 +58,7 @@ def solve(i,d,name,body,fresh,choice=''):
     except Exception:
         r['status']='failed'; note(i,'FAILED '+traceback.format_exc()); finish(i)
 def confirmed_file(r): return f"{CONFIRMED}/{r['key']}_{safe(r['choice'])}.json"
+def arrangement_file(r): return f"{ARRANGED}/{r['key']}_{safe(r['choice'])}.json"   # where the user put the parts of this file
 def hardware(r,rig):
     """The rig's part slots and magnets with what the user has said about them."""
     f=confirmed_file(r); said=json.load(open(f)) if os.path.exists(f) else {}
@@ -114,7 +115,7 @@ class H(BaseHTTPRequestHandler):
             if host not in ('127.0.0.1','localhost'): return self.send(403,{'error':'local only'})
             if method=='GET' and u.path in ('/','/three.js'):
                 return self.send(200,open(f'{HERE}/static/'+('app.html' if u.path=='/' else 'three.min.js'),'rb').read(),'text/html; charset=utf-8' if u.path=='/' else 'text/javascript')
-            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js','/studio.js','/size.js','/poses.js','/live.js','/switch.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
+            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js','/studio.js','/size.js','/poses.js','/assemble.js','/live.js','/switch.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
             if method=='GET' and u.path=='/gizmo.js': return self.send(200,open(f'{HERE}/static/TransformControls.js','rb').read(),'text/javascript')
             if method=='GET' and u.path in ('/click_down.wav','/click_up.wav'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'audio/wav')
             if method=='GET' and u.path=='/alignment.pdf': return self.send(200,open(f'{HERE}/static/alignment_a4.pdf','rb').read(),'application/pdf')
@@ -161,6 +162,8 @@ class H(BaseHTTPRequestHandler):
                 p=re.fullmatch(r'forge-p(\d+)(?:-a\d+-n\d+)?\.3mf',r['name'])
                 if not p: return self.send(200,{'variants':[],'warnings':[]})
                 return self.send(200,forge(r['forge'],f'/api/jointlab/products/{p[1]}/variant-colours'))
+            if method=='GET' and what=='arrangement':
+                f=arrangement_file(r); return self.send(200,open(f,'rb').read() if os.path.exists(f) else {'parts':{}})
             if method!='POST': return self.send(404,{'error':'not found'})
             raw=self.body()
             if what=='log':
@@ -171,6 +174,12 @@ class H(BaseHTTPRequestHandler):
             if what=='pick':
                 if r['status']!='choose' or q.get('pick') not in {c['id'] for c in r['choices']}: return self.send(400,{'error':'no such choice'})
                 go(i,q['pick']); return self.send(202,{'id':i})
+            if what=='arrangement':
+                parts=json.loads(raw).get('parts')
+                ok=isinstance(parts,dict) and all(isinstance(v,dict) and [len(v.get(k,[])) for k in ('x','q')]==[3,4] and all(isinstance(n,(int,float)) for n in v['x']+v['q']) for v in parts.values())
+                if not ok: return self.send(400,{'error':'bad arrangement'})
+                f=arrangement_file(r); os.makedirs(ARRANGED,exist_ok=True)
+                open(f+'.tmp','w').write(json.dumps({'parts':parts})); os.replace(f+'.tmp',f); note(i,f'arrangement saved, {len(parts)} parts'); return self.send(200,{'parts':len(parts)})
             if what=='slots':
                 if not os.path.exists(f'{d}/rig.json'): return self.send(404,{'error':'not ready'})
                 rig=json.load(open(f'{d}/rig.json'))
