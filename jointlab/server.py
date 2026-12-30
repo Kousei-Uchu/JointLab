@@ -2,14 +2,14 @@
 import os,sys,signal,zipfile,json,re,uuid,time,shutil,hashlib,threading,traceback,subprocess,atexit,tempfile,base64,urllib.request,numpy as np
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlparse,parse_qs
-from . import paths, runlog, scene
+from . import paths, runlog, scene, posesets
 HERE=paths.PKG   # code and static files
 LIVE={'seq':0,'data':None}   # the pose being worked on, for preview windows
 CURRENT=dict(seq=0,id=None)   # the model Forge last asked every viewer to show
 def configure(port=None):
     """(Re)read where to keep files and which port to use. Call before serving."""
-    global DATA,DEMO,SAVES,SCENES,PORT,CONFIRMED
-    home=paths.home(); DATA=f'{home}/data'; DEMO=f'{home}/demo_3mfs'; SAVES=f'{home}/saves'; SCENES=f'{home}/scenes'; CONFIRMED=f'{home}/confirmed'
+    global DATA,DEMO,SAVES,SCENES,SETS,PORT,CONFIRMED
+    home=paths.home(); DATA=f'{home}/data'; DEMO=f'{home}/demo_3mfs'; SAVES=f'{home}/saves'; SCENES=f'{home}/scenes'; SETS=f'{home}/posesets.json'; CONFIRMED=f'{home}/confirmed'
     PORT=int(port if port is not None else os.environ.get('JOINTLAB_PORT',8765))
 configure()
 runs={}; solving=threading.Lock(); confirming=threading.Lock()
@@ -114,7 +114,7 @@ class H(BaseHTTPRequestHandler):
             if host not in ('127.0.0.1','localhost'): return self.send(403,{'error':'local only'})
             if method=='GET' and u.path in ('/','/three.js'):
                 return self.send(200,open(f'{HERE}/static/'+('app.html' if u.path=='/' else 'three.min.js'),'rb').read(),'text/html; charset=utf-8' if u.path=='/' else 'text/javascript')
-            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js','/studio.js','/size.js','/live.js','/switch.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
+            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js','/studio.js','/size.js','/poses.js','/live.js','/switch.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
             if method=='GET' and u.path=='/gizmo.js': return self.send(200,open(f'{HERE}/static/TransformControls.js','rb').read(),'text/javascript')
             if method=='GET' and u.path in ('/click_down.wav','/click_up.wav'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'audio/wav')
             if method=='GET' and u.path=='/alignment.pdf': return self.send(200,open(f'{HERE}/static/alignment_a4.pdf','rb').read(),'application/pdf')
@@ -123,6 +123,9 @@ class H(BaseHTTPRequestHandler):
                 if method=='POST': LIVE.update(data=json.loads(self.body()),seq=LIVE['seq']+1); return self.send(200,{'seq':LIVE['seq']})
                 return self.send(200,{'seq':LIVE['seq'],'data':LIVE['data'] if str(LIVE['seq'])!=q.get('after') else None})
             if u.path=='/api/demos': return self.send(200,sorted(f for f in (os.listdir(DEMO) if os.path.isdir(DEMO) else []) if f.lower().endswith('.3mf')))
+            if u.path=='/api/posesets':   # poses kept for any model with the same skeleton
+                if method=='GET': return self.send(200,posesets.read(SETS))
+                return self.send(200,posesets.change(SETS,json.loads(self.body())))
             if method=='POST' and u.path=='/api/models':
                 if 'demo' in q: name=safe(q['demo']); body=open(f'{DEMO}/{name}','rb').read()
                 else: name=safe(q.get('name','model.3mf')); body=self.body()

@@ -89,6 +89,9 @@ Pinch to grab, both hands work. The panel over your left wrist has Pin, Freeze, 
 From a source folder, data, logs and saves stay in that folder. An installed copy uses `~/.jointlab`.
 Change either with `JOINTLAB_HOME`, `serve(home=...)` or `jointlab serve --home`. Demo models go in `demo_3mfs/` there.
 
+## Pose sets
+**Pose sets** saves the current pose, camera and lights under a set name and a pose name. They are offered on any model with the same skeleton: the same branching of joints, with any number of parts in each limb. Each limb takes the saved limb's shape, and the camera and lights are placed relative to the model's size. **Apply** shows one pose; **Export as scenes** exports every pose in the set that fits. Tested with made-up skeletons and jointed chains, not yet with a real print. Not in the headset menu.
+
 ## Studio
 **Studio** adds up to four lights and a camera with a live preview. They are kept with **Save pose**.
 
