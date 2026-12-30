@@ -35,7 +35,9 @@ const Size=(()=>{
    const uncurled=straighten&&uncurl(),pts=points(),yaw=square(pts),box=extent(pts,yaw),s=box.getSize(new THREE.Vector3());
    const group=new THREE.Group();group.rotation.z=yaw;
    meshes.forEach((m,i)=>{const c=new THREE.Mesh(m.geometry,m.material);c.position.copy(sim.bodies[i].x);c.quaternion.copy(sim.bodies[i].q);group.add(c)});
-   return{group,box,length:s.x,width:s.y,height:s.z,uncurled}}
+   const turn=new THREE.Matrix4().makeRotationZ(yaw),one=new THREE.Vector3(1,1,1);
+   const matrices=meshes.map((o,i)=>turn.clone().multiply(new THREE.Matrix4().compose(sim.bodies[i].x,sim.bodies[i].q,one)).multiply(new THREE.Matrix4().makeTranslation(-o.userData.c.x,-o.userData.c.y,-o.userData.c.z)).toArray().map(v=>+v.toFixed(4)));
+   return{matrices,group,box,length:s.x,width:s.y,height:s.z,uncurled}}
   finally{sim.bodies.forEach((b,i)=>{b.x.copy(kept[i][0]);b.q.copy(kept[i][1])})}}
  function view(r,m,axis,pxPerMm){
   const c=m.box.getCenter(new THREE.Vector3()),w=(axis==='side'?m.length:m.width),W=Math.max(2,Math.ceil(w*pxPerMm)),H=Math.max(2,Math.ceil(m.height*pxPerMm));
@@ -62,10 +64,16 @@ const Size=(()=>{
   if(straighten&&!m.uncurled)$('note').textContent='No chain of joints to uncurl, so it was measured as it is.'}}
 })();
 // Forge, showing this page in a frame, asks for the picture. Only a page on this PC is answered.
-addEventListener('message',e=>{
+let answering;                                   // Forge repeats a request until answered; build each scene once
+addEventListener('message',async e=>{
  if(e.data?.type!=='size-request'||!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(e.origin))return;
  if(typeof meshes==='undefined'||!meshes?.length||!sim)return;            // still solving: Forge asks again
+ if(e.data.scene){if(answering===e.data.asked)return;answering=e.data.asked}
  // a pose kept by Forge is only used if it still fits this model
  const fits=e.data.pose?.length===sim.bodies.length,m=Size.measure(e.data.uncurl,fits?e.data.pose:null);
- e.source.postMessage({type:'size',asked:e.data.asked,length:m.length,width:m.width,height:m.height,png:Size.draw(m).toDataURL('image/png'),
+ // for a Blender picture Forge also needs the posed model itself
+ let scene=null,error=null;
+ if(e.data.scene)try{const r=await fetch('/api/models/'+new URLSearchParams(location.search).get('id')+'/sizescene',{method:'POST',body:JSON.stringify({matrices:m.matrices,size:{length:m.length,width:m.width,height:m.height}})}),d=await r.json();
+  if(!r.ok)throw new Error(d.error||r.status);scene=d}catch(x){error=x.message}
+ e.source.postMessage({type:'size',scene,error,asked:e.data.asked,length:m.length,width:m.width,height:m.height,png:Size.draw(m).toDataURL('image/png'),
   pose:Size.current(),stale:!!e.data.pose&&!fits},e.origin)});

@@ -175,7 +175,7 @@ class H(BaseHTTPRequestHandler):
                 if not ok: return self.send(400,{'error':'unknown slot, magnet or value'})
                 note(i,'part slots '+raw.decode(errors='replace')); return self.send(200,hardware(r,rig))
             if what=='close': r['closing']=time.time()+10; note(i,'viewer closed'); return self.send(200,{'ok':True})
-            if what in ('pose','save','scene') or what=='preview' and 'forge' in r:
+            if what in ('pose','save','scene','sizescene') or what=='preview' and 'forge' in r:
                 rig=json.load(open(f'{d}/rig.json')); data=json.loads(raw)
                 data.update(units='mm',up='Z',model=r['name'],parts={p:(np.array(M).reshape(4,4).T@np.array(A)).tolist() for p,M,A in zip(rig['pieces'],data['matrices'],rig['assembly'])})
                 data['parts'].update({n:np.array(data['matrices'][k]).reshape(4,4).T.tolist() for n,k in rig.get('extra',[])})   # bearings are already seated in model.glb
@@ -183,6 +183,10 @@ class H(BaseHTTPRequestHandler):
                 variant=data.pop('variant',None)
                 if what=='scene':
                     name=scene.write(SCENES,r['name'],f'{d}/model.glb',data,data['studio'],f"{d}/{r['name']}"); note(i,f'scene exported {name}'); return self.send(200,{'folder':name})
+                if what=='sizescene':   # the model as measured, for a dimensioned render; not one of the product's poses
+                    with tempfile.TemporaryDirectory() as t:
+                        out=f"{t}/{scene.write(t,r['name'],f'{d}/model.glb',data,{'size':data.pop('size')},d+'/'+r['name'])}"
+                        return self.send(200,dict(scene=open(f'{out}/scene.json',encoding='utf-8').read(),glb_base64=base64.b64encode(open(f'{out}/model.glb','rb').read()).decode()))
                 if what=='preview':   # built like an export but never kept, so it is not one of the product's poses
                     with tempfile.TemporaryDirectory() as t:
                         out=f"{t}/{scene.write(t,r['name'],f'{d}/model.glb',data,data['studio'],d+'/'+r['name'])}"

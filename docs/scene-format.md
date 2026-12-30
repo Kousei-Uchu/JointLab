@@ -12,6 +12,7 @@
 | `camera` | `position_mm`, `target_mm`, `focal_length_mm`, `sensor_mm` (width, height). Up is +Z. |
 | `lights[]` | `type` (`spot`), `position_mm`, `target_mm`, `brightness` (0-3, relative), `softness` (0-1), `color` (sRGB hex). |
 | `ambient` | Fill light strength, 0-1.5, relative. |
+| `size` | Only in a size-picture request, in place of camera, lights and ambient: `length` (along X), `width` (Y), `height` (Z) in mm. |
 | `hardware` | Confirmed `slots` and `magnets`; magnet `pos` and `axis` are in the part's GLB coordinates. |
 
 For the importer:
