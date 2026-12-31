@@ -1,5 +1,7 @@
 # JointLab engine
 
+Docs: [using it](docs/using.md) · [architecture and API](docs/architecture.md) · [scene format](docs/scene-format.md) · [AGENTS.md](AGENTS.md). Windows shortcuts are in `scripts/`.
+
 macOS / Linux:
     python3 -m pip install -r requirements.txt
     python3 server.py
