@@ -38,6 +38,12 @@ Pick a file, then a plate, an object, all parts together, or **As assembled in A
 - **Repeat**: after placing one, tap other spots to place its copies.
 - **Save arrangement** keeps it for this file; **Forget saved** removes it.
 
+## In the headset
+The wrist menu has **Snap**, **Repeat**, **Undo** and **Keep setup** (saves the arrangement).
+Turn **Snap** on, pinch a part, and let go just above a square: it levels, squares up and drops in. Let go higher than about 4 cm and it falls or throws as usual.
+After placing one, turn **Repeat** on and pinch each other square to bring in a copy. Pinch a placed part to lift it again.
+Not yet tried on a real headset.
+
 ## Magnets and bought parts
 Confirm or reject each part the print needs. A magnet does nothing until you say which pole faces out.
 

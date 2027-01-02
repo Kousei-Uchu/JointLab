@@ -386,7 +386,7 @@ function readHand(f,src,H){const J=drawHand(f,src,H);
  const snapping=curl<(H.curl||curl)-.025;H.curl=curl;
  if(!xr.noTouch)solidHand(H,J,closing,H.fist||snapping?sim.bodies[aim]:undefined);
  return{palm:centre,fist:H.fist,aim,curl}}
-function letGo(H){const g=H.g;H.g=null;if(!g||!grabs.includes(g))return;if(xr&&xr.pinning){setPin(g,true);return}drop(g);fling({g,h:H.h})}
+function letGo(H){const g=H.g;H.g=null;if(!g||!grabs.includes(g))return;if(xr&&xr.pinning){setPin(g,true);return}if(Assemble.release(g)){drop(g);return}drop(g);fling({g,h:H.h})}
 let sign;
 function findSheet(){if(!xr||xr.placed){if(sign)scene.remove(sign);return}const r=Align.update(cam);if(!r)return;if(!sign){sign=menuKey(.3,.045,0,0);panel3.remove(sign)}
  sign.label(r.text);if(!sign.parent)scene.add(sign);sign.position.set(0,-.12,-.6).applyMatrix4(cam.matrixWorld);sign.quaternion.setFromRotationMatrix(cam.matrixWorld);
@@ -401,14 +401,15 @@ function trackTip(f){tip.visible=false;if(!xr||!f)return;xr.fingers=[];
   // Fist grab. A closing hand also reads as a pinch, so a part in the palm replaces whatever the pinch picked up.
   // The half second window lets a part arrive just after the hand closes, without a long-held fist scooping things up.
   H.since=hand&&hand.fist?H.since||performance.now():0;
-  if(H.since&&!H.palm&&hand.aim>=0&&performance.now()-H.since<500){drop(H.g);H.palm=true;H.sm=null;H.fresh=false;const P0=handPose(f,src);H.g=addGrab(hand.aim,toModel(hand.palm));H.g.max=10;H.h=[];H.wq=P0&&P0.q;H.bq=H.g.b.q.clone();xr.last=H.g.i;
+  if(H.since&&!H.palm&&hand.aim>=0&&performance.now()-H.since<500){drop(H.g);H.palm=true;H.sm=null;H.fresh=false;const P0=handPose(f,src);H.g=addGrab(hand.aim,toModel(hand.palm));H.g.max=10;H.h=[];Assemble.lift(H.g.i);H.wq=P0&&P0.q;H.bq=H.g.b.q.clone();xr.last=H.g.i;
    log('viewer','AR fist grabbed p'+H.g.i+' curl '+hand.curl.toFixed(2));drawPanel('holding part '+H.g.i)}
   if(H.palm&&(!hand||!hand.fist)){H.palm=false;letGo(H)}if(H.g&&H.palm)H.fresh=false;
   const at=H.palm&&hand?hand.palm:p,pose=handPose(f,src);H.sm=H.sm?H.sm.lerp(at,.8):at.clone();table.updateMatrixWorld(true);const w=toModel(H.sm);
   if(H.tool){const t=Studio.move(H.tool,p,w);if(t&&frames%6===0)drawPanel(t);continue}
   if(H.fresh){H.fresh=false;H.tool=Studio.hold(p,w);if(H.tool)continue;if(panelPinch(H,p))continue;H.lamp=Studio.grab(w);if(H.lamp!==null)continue;
    const pin=grabs.find(g=>g.pin&&world(g.b,g.p).distanceTo(w)<20/scale);if(pin){drop(pin);continue}
-   const i=nearest(w);log('viewer',i<0?'AR pinch: nothing within 20 mm':'AR pinch grabbed p'+i);drawPanel(i<0?'nothing in reach':'holding part '+i);if(i>=0){glow(H.hover,0);H.hover=-1;H.g=addGrab(i,w);H.g.max=10;H.h=[];H.wq=pose&&pose.q;H.bq=H.g.b.q.clone();xr.last=H.g.i}}
+   if(Assemble.pinch(w))continue;
+   const i=nearest(w);log('viewer',i<0?'AR pinch: nothing within 20 mm':'AR pinch grabbed p'+i);drawPanel(i<0?'nothing in reach':'holding part '+i);if(i>=0){glow(H.hover,0);H.hover=-1;Assemble.lift(i);H.g=addGrab(i,w);H.g.max=10;H.h=[];H.wq=pose&&pose.q;H.bq=H.g.b.q.clone();xr.last=H.g.i}}
   if(H.lamp!=null){Studio.drag(H.lamp,w);continue}
   const g=H.g;
   if(g){g.t.copy(w);g.t.z=Math.max(g.t.z,sim.floor);if(pose&&H.wq)g.q=pose.q.clone().multiply(H.wq.clone().invert()).multiply(H.bq);
@@ -452,20 +453,20 @@ function leaveAR(){if(!xr)return;const s0=xr;if(sign)scene.remove(sign);scene.re
  scene.background=new THREE.Color(0x15181d);grid.visible=true;sun.position.set(1,-2,3);scene.remove(tip);scene.remove(panel3);lines.forEach(l=>l.visible=false);
  table.position.set(0,0,0);table.quaternion.identity();table.scale.set(1,1,1);table.visible=true;setScale(scale);studioPage=false;Studio.left();log('viewer','AR ended')}
 async function enterAR(){const session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['local-floor'],optionalFeatures:["hand-tracking","anchors"]});
- [...grabs].forEach(drop);drags.clear();xr={session,placed:false,hands:new Map()};
+ [...grabs].forEach(drop);drags.clear();Assemble.vr();xr={session,placed:false,hands:new Map()};
  session.addEventListener('end',leaveAR);session.addEventListener('selectstart',pinch);
  session.addEventListener('selectend',e=>{const H=xr&&xr.hands.get(e.inputSource);if(H){H.fresh=false;H.drag=H.lamp=null;dropTool(H);if(!H.palm)letGo(H)}});
  applyAR();R.setClearAlpha(0);cam.near=.01;cam.far=10;cam.updateProjectionMatrix();
  try{R.xr.enabled=true;R.xr.setReferenceSpaceType('local-floor');await R.xr.setSession(session);log('viewer','AR started');restoreAnchor()}
  catch(e){session.end();throw e}}
 // Menu: real buttons standing beside the model. Push them with a fingertip; pinch the top bar to move the menu.
-const NAMES=['Pin','Freeze','Reset','Save pose','Move model','Exit','Touch on/off','Bigger','Smaller','Studio'],panel3=new THREE.Group();
+const NAMES=['Pin','Freeze','Reset','Save pose','Move model','Exit','Touch on/off','Bigger','Smaller','Studio','Snap','Repeat','Undo','Keep setup'],panel3=new THREE.Group();
 let studioPage=false;const names=()=>studioPage?Studio.NAMES:variantSelect&&variantSelect.isConnected?[...NAMES,'Colours']:NAMES;
 function menuKey(w,h,x,y){const c=document.createElement('canvas');c.width=w*5000;c.height=h*5000;const tex=new THREE.CanvasTexture(c),side=new THREE.MeshBasicMaterial({color:0x20252d}),
   m=new THREE.Mesh(new THREE.BoxGeometry(w,h,.012),[side,side,side,side,new THREE.MeshBasicMaterial({map:tex}),side]);m.position.set(x,y,0);panel3.add(m);
  m.label=(t,bg)=>{tex.encoding=R.outputEncoding;m.material[4].needsUpdate=true;const g=c.getContext('2d');g.fillStyle=bg||'#3a414c';g.fillRect(0,0,c.width,c.height);g.fillStyle='#fff';g.font='30px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(t,c.width/2,c.height/2);tex.needsUpdate=true};return m}
 const keys=Array.from({length:15},(_,i)=>menuKey(.052,.034,(i%3-1)*.058,.04-Math.floor(i/3)*.04)),head=menuKey(.17,.022,0,.074);
-function drawPanel(msg){keys.forEach((m,i)=>{const n=names()[i];m.visible=!!n;if(n)m.label(n,n==='Pin'&&xr&&xr.pinning?'#b5761f':'')});head.label(msg||'\u2261 drag me','#20252d')}
+function drawPanel(msg){keys.forEach((m,i)=>{const n=names()[i];m.visible=!!n;if(n)m.label(n,n==='Pin'&&xr&&xr.pinning||n==='Snap'&&Assemble.snapping||n==='Repeat'&&Assemble.repeating?'#b5761f':'')});head.label(msg||'\u2261 drag me','#20252d')}
 function placePanel(){const half=pivot?size*.0005*.7*scale:.1,right=V([Math.cos(xr.yaw),0,-Math.sin(xr.yaw)]);panel3.position.copy(xr.at).addScaledVector(right,half+.11);panel3.position.y+=.17;
  panel3.rotation.set(-.5,xr.yaw,0,'YXZ');panel3.visible=true;panel3.updateMatrixWorld(true)}
 function poke(f,src,H){if(!panel3.visible||H.g||H.drag)return;const ref=R.xr.getReferenceSpace(),s=src.hand?f.getJointPose(src.hand.get('index-finger-tip'),ref):f.getPose(src.targetRaySpace,ref);if(!s)return;
@@ -478,6 +479,7 @@ function press(n){log('viewer','AR button '+n);
  if(studioPage){if(n==='Back'||n==='Lights off'){if(n==='Lights off')Studio.close();studioPage=false;drawPanel()}else drawPanel(Studio.press(n,V([0,0,0]).setFromMatrixPosition(cam.matrixWorld)))}
  else if(n==='Colours'){const v=variantSelect;v.selectedIndex=(v.selectedIndex+1)%v.options.length;v.onchange();drawPanel(v.options[v.selectedIndex].text)}
  else if(n==='Studio'){Studio.open();studioPage=true;drawPanel('pinch a light or the camera')}
+ else if(['Snap','Repeat','Undo','Keep setup'].includes(n))Assemble.press(n);
  else if(n==='Pin'){xr.pinning=!xr.pinning;drawPanel(xr.pinning?'releases now pin':'')}
  else if(n==='Freeze'){const b=sim.bodies[xr.last];if(b){b.fix=!b.fix;b.px.copy(b.x);glow(xr.last,0);drawPanel(b.fix?'last part frozen':'unfrozen')}else drawPanel('grab a part first')}
  else if(n==='Reset'){xr.last=undefined;load(M);makeOverlay()}

@@ -1,8 +1,8 @@
 // Exploded view, and Assemble: tap a face on a part, then the face it goes against. The arrangement is kept per file.
 const Assemble=(()=>{
  const V=()=>new THREE.Vector3(),Qn=()=>new THREE.Quaternion();
- let on=false,spread=0,repeating=false,held=null,bases=new Set(),first=null,last=null,down=null,tools,saved={},placed=new Set(),history=[];
- const say=t=>{$('note').textContent=t};
+ let snap=false,on=false,spread=0,repeating=false,held=null,bases=new Set(),first=null,last=null,down=null,tools,saved={},placed=new Set(),history=[];
+ const say=t=>{$('note').textContent=t;if(xr)drawPanel(t)};   // in the headset the menu's top bar shows it
  // how far part i is drawn from where it is. Spreading from a point on the floor keeps every part above it.
  function offset(i){if(!spread)return V();return sim.bodies[i].x.clone().sub(new THREE.Vector3(sim.wall.c.x,sim.wall.c.y,sim.floor)).multiplyScalar(spread)}
  // the flat face around one triangle: centre, normal, area and outline edges, in the part's own frame
@@ -67,19 +67,25 @@ const Assemble=(()=>{
  function under(origin,dir,skip){scene.updateMatrixWorld(true);const o=toWorld(origin),d=toWorld(origin.clone().add(dir)).sub(o).normalize();
   return new THREE.Raycaster(o,d).intersectObjects(meshes.filter((m,k)=>!skip.includes(k)))[0]}
  const DOWN=new THREE.Vector3(0,0,-1);
- function drop_(list){const i=list[0],b=sim.bodies[i],hit=under(b.x.clone().add(new THREE.Vector3(0,0,size*2)),DOWN,list);
-  let low=1e9;for(const k of list){const c=sim.bodies[k];for(const p of c.pts)low=Math.min(low,world(c,p).z)}
+ function drop_(list,reach){const i=list[0],b=sim.bodies[i],hit=under(b.x.clone().add(new THREE.Vector3(0,0,size*2)),DOWN,list);
+  const lowest=()=>{let z=1e9;for(const k of list){const c=sim.bodies[k];for(const p of c.pts)z=Math.min(z,world(c,p).z)}return z};
+  for(const k of list){meshes[k].position.copy(sim.bodies[k].x);meshes[k].quaternion.copy(sim.bodies[k].q)}   // rays see the drawn meshes: bring them up to date
+  let low=lowest();
+  if(reach!==undefined&&(!hit||low-toModel(hit.point).z>reach))return false;   // let go in the air: a normal release
   if(!hit){for(const k of list){sim.bodies[k].x.z+=sim.floor-low;hold(k)}return say('Put on the floor.')}
   const target=hit.object.userData.i,B=sim.bodies[target],f=face(hit.object,hit.faceIndex),n=f.normal.clone().applyQuaternion(B.q),centre=f.centre.clone().applyQuaternion(B.q).add(B.x);
-  if(n.z<.9){say('No flat face under it: tap the faces instead.');return}
+  if(n.z<.9){if(reach!==undefined)return false;say('No flat face under it: tap the faces instead.');return}
   const self=new THREE.Raycaster();scene.updateMatrixWorld(true);const from=toWorld(new THREE.Vector3(b.x.x,b.x.y,low-1));
   self.set(from,toWorld(new THREE.Vector3(b.x.x,b.x.y,low)).sub(from).normalize());const own=self.intersectObject(meshes[i])[0],g=own&&face(meshes[i],own.faceIndex);
+  if(g){const down=g.normal.clone().applyQuaternion(b.q);   // level it if the hand left it tilted
+   if(down.dot(DOWN)>.7){const about=b.x.clone();rotate(list,Qn().setFromUnitVectors(down.normalize(),n.clone().negate()),about,about);low=lowest()}}
   if(g){const u=new THREE.Vector3(1,0,0),v=new THREE.Vector3(0,1,0),a=squareAngle(g.edges,b.q,u,v),c=squareAngle(f.edges,B.q,u,v);
    if(a!==null&&c!==null){let t=c-a;t-=Math.round(t/(Math.PI/2))*Math.PI/2;const R=Qn().setFromAxisAngle(n,t),about=b.x.clone();rotate(list,R,about,about)}}
   const recess=g&&f.area<g.area*2.5,move=new THREE.Vector3(0,0,toModel(hit.point).z-low);
   if(recess){const mine=g.centre.clone().applyQuaternion(b.q).add(b.x);move.x=centre.x-mine.x;move.y=centre.y-mine.y}
   for(const k of list){sim.bodies[k].x.add(move);hold(k)}hold(target);bases.add(target);sim.joints.forEach(k=>k.rest=bend(k));
-  last={list,n,u:new THREE.Vector3(1,0,0),at:recess?centre:toModel(hit.point),area:g?g.area:f.area};say(recess?'Snapped into the recess.':'Placed.')}
+  last={list,n,u:new THREE.Vector3(1,0,0),at:recess?centre:new THREE.Vector3(b.x.x,b.x.y,toModel(hit.point).z),area:g?g.area:f.area};say(recess?'Snapped into the recess.':'Placed.');return true}
+ // Headset: parts are carried by the hands, with physics running.
  const level=(e,z)=>{ray.setFromCamera(ndc(e),cam);const w=ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,0,1),-toWorld(new THREE.Vector3(0,0,z)).z),V());return w&&toModel(w)};
  function turn(deg){if(!last)return say('Place a part first.');remember(last.list);rotate(last.list,Qn().setFromAxisAngle(last.n,deg*Math.PI/180),last.at,last.at)}
  function flip(){if(!last)return say('Place a part first.');remember(last.list);
@@ -100,6 +106,18 @@ const Assemble=(()=>{
   say(v?'Tap a face on the part you want to move.':M.note)}
  return{
   offset,holds:()=>on||spread>0,
+  // entering the headset: the mouse modes would stop physics, so they are switched off
+  vr(){if(on)start(false);spread=0;for(const e of bar.querySelectorAll('input[max="2"]'))e.value=0;for(const b of bar.querySelectorAll('button'))if(b.textContent==='Assemble')b.className=''},
+  lift(i){if(!snap||bases.has(i))return;const list=group(i);remember(list);for(const k of list)if(placed.delete(k))sim.bodies[k].fix=false},
+  release(g){if(!snap)return false;const list=group(g.i);
+   if(bases.has(g.i)||grabs.some(x=>x!==g&&list.includes(x.i)))return false;return drop_(list,40)===true},
+  pinch(w){if(!repeating||!last)return false;const hit=under(w.clone().add(new THREE.Vector3(0,0,20)),DOWN,[]);
+   if(!hit||!bases.has(hit.object.userData.i)||w.z-toModel(hit.point).z>25)return false;
+   again(hit.object.userData.i,face(hit.object,hit.faceIndex),hit.point);return true},
+  press(n){if(n==='Snap'){snap=!snap;if(!snap)repeating=false;say(snap?'Let go over a square to snap':'Snapping off')}
+   else if(n==='Repeat'){if(!snap||!last)return say('Turn Snap on and place one part first');repeating=!repeating;say(repeating?'Pinch each square for a copy':'Repeat off')}
+   else if(n==='Undo')undo();else save()},
+  get snapping(){return snap},get repeating(){return repeating},
   down(e){if(!(on||spread))return false;down=[e.clientX,e.clientY];held=null;
    const pick=on&&!spread&&e.button===0&&gpuPick(e);
    // a part slides; the background, and anything with parts on it, orbits
