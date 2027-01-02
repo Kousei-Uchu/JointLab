@@ -45,7 +45,10 @@ After placing one, turn **Repeat** on and pinch each other square to bring in a 
 Not yet tried on a real headset.
 
 ## Magnets and bought parts
-Confirm or reject each part the print needs. A magnet does nothing until you say which pole faces out.
+Confirm or reject each part the print needs. A magnet does nothing until you say which pole faces out. Red is north, blue south. Three ways to say it:
+- the list in the **Parts** panel;
+- **Magnets** on the desktop: click a magnet to step through north out, south out, not a magnet, not set;
+- **Magnets** in the headset: pinch a magnet from the tray under the menu (one red side up, one blue side up), turn it if you like, and let go at a pocket. Pinch a set magnet to take it out. Not yet tried on a real headset.
 
 ## Known limits
 - Joint and magnet detection are guesses; check them (**Debug joints**, **Joint list**).

@@ -115,7 +115,7 @@ class H(BaseHTTPRequestHandler):
             if host not in ('127.0.0.1','localhost'): return self.send(403,{'error':'local only'})
             if method=='GET' and u.path in ('/','/three.js'):
                 return self.send(200,open(f'{HERE}/static/'+('app.html' if u.path=='/' else 'three.min.js'),'rb').read(),'text/html; charset=utf-8' if u.path=='/' else 'text/javascript')
-            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js','/studio.js','/size.js','/poses.js','/assemble.js','/live.js','/switch.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
+            if method=='GET' and u.path in ('/cv.js','/aruco.js','/align.js','/hands.js','/studio.js','/size.js','/poses.js','/assemble.js','/magnets.js','/live.js','/switch.js'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'text/javascript')
             if method=='GET' and u.path=='/gizmo.js': return self.send(200,open(f'{HERE}/static/TransformControls.js','rb').read(),'text/javascript')
             if method=='GET' and u.path in ('/click_down.wav','/click_up.wav'): return self.send(200,open(f'{HERE}/static{u.path}','rb').read(),'audio/wav')
             if method=='GET' and u.path=='/alignment.pdf': return self.send(200,open(f'{HERE}/static/alignment_a4.pdf','rb').read(),'application/pdf')
